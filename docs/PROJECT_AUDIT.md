@@ -1,4 +1,4 @@
-> Current update (2026-09-30): the pair-table implementation and workspace recovery described in `WORKSPACES.md` supersede earlier planned items and preview limitations below. Earlier dated sections are retained as investigation history. See `RELEASE_1_2.md` for current verification and remaining limits.
+> Current update (2026-11-01): see `RELEASE_1_3.md` for entry, suggestion, caching and Android restoration fixes; `RELEASE_1_2.md` retains recovery/export verification. The implementation in `WORKSPACES.md` supersedes earlier planned items and preview limitations below. Earlier dated sections are investigation history.
 
 # TripTrack project audit and modernization plan
 

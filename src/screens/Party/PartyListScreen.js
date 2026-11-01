@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -21,45 +21,83 @@ const PartyListScreen = () => {
   const [parties, setParties] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const request = useRef(0);
+  const loaded = useRef(false);
 
-  const loadParties = useCallback(async () => {
+  const loadParties = useCallback(async (forceRefresh = false) => {
+    const id = ++request.current;
     try {
       setLoading(true);
-      
-      const summaries = await vehicleTripService.getPartySummaries();
-      setParties(summaries.map(item => ({
-        ...item,
-        createdAt: parseTripDate(item.lastTripAt),
-      })));
+
+      const summaries = await vehicleTripService.getPartySummaries({
+        forceRefresh,
+      });
+      if (id !== request.current) return;
+      loaded.current = true;
+      setParties(
+        summaries.map(item => ({
+          ...item,
+          createdAt: parseTripDate(item.lastTripAt),
+        })),
+      );
     } catch (error) {
       console.error('Error loading parties:', error);
+      if (id !== request.current) return;
       Alert.alert('Error', 'Failed to load parties. Please try again.');
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
   }, []);
 
-  useFocusEffect(useCallback(() => { loadParties(); }, [loadParties]));
-
-  const filteredParties = parties.filter(party =>
-    party.to.toLowerCase().includes(searchQuery.toLowerCase())
+  useFocusEffect(
+    useCallback(() => {
+      loadParties();
+      return () => {
+        request.current++;
+      };
+    }, [loadParties]),
   );
 
+  const filteredParties = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return parties.filter(party =>
+      String(party.to || '')
+        .toLowerCase()
+        .includes(query),
+    );
+  }, [parties, searchQuery]);
+
   const renderParty = ({ item }) => (
-    <TouchableOpacity 
+    <TouchableOpacity
       style={[styles.partyCard, { backgroundColor: colors.surface }]}
-      onPress={() => navigation.navigate('PartyDetails', { partyId: item.id, to: item.to })}
+      onPress={() =>
+        navigation.navigate('PartyDetails', { partyId: item.id, to: item.to })
+      }
     >
       <View style={styles.partyHeader}>
-        <Text style={[styles.partyName, { color: colors.text }]}>{item.to || 'N/A'}</Text>
+        <Text style={[styles.partyName, { color: colors.text }]}>
+          {item.to || 'N/A'}
+        </Text>
       </View>
-      <Text style={[styles.partyInfo, { color: colors.textSecondary }]}>Load: {item.loadCount }</Text>
-      <TouchableOpacity accessibilityLabel={`Browse months for ${item.to}`} onPress={() => navigation.navigate('PartyMonths', { partyId: item.id, to: item.to })} style={{ paddingVertical: 12 }}><Text style={{ color: colors.primary }}>Browse by month</Text></TouchableOpacity>
-      <Text style={[styles.partyInfo, { color: colors.textSecondary }]}>Last Trip: {item.createdAt ? item.createdAt.toLocaleString() : 'N/A'}</Text>
+      <Text style={[styles.partyInfo, { color: colors.textSecondary }]}>
+        Load: {item.loadCount}
+      </Text>
+      <TouchableOpacity
+        accessibilityLabel={`Browse months for ${item.to}`}
+        onPress={() =>
+          navigation.navigate('PartyMonths', { partyId: item.id, to: item.to })
+        }
+        style={{ paddingVertical: 12 }}
+      >
+        <Text style={{ color: colors.primary }}>Browse by month</Text>
+      </TouchableOpacity>
+      <Text style={[styles.partyInfo, { color: colors.textSecondary }]}>
+        Last Trip: {item.createdAt ? item.createdAt.toLocaleString() : 'N/A'}
+      </Text>
     </TouchableOpacity>
   );
 
-  if (loading) {
+  if (loading && !loaded.current) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={colors.primary} />
@@ -70,7 +108,7 @@ const PartyListScreen = () => {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={[styles.header, { backgroundColor: colors.primary }]}>
-        <TouchableOpacity 
+        <TouchableOpacity
           onPress={() => navigation.goBack()}
           style={styles.backButtonContainer}
         >
@@ -78,18 +116,38 @@ const PartyListScreen = () => {
         </TouchableOpacity>
         <View style={styles.headerContent}>
           <View style={styles.titleContainer}>
-            <Icon name="briefcase-outline" size={24} color="#fff" style={styles.headerIcon} />
+            <Icon
+              name="briefcase-outline"
+              size={24}
+              color="#fff"
+              style={styles.headerIcon}
+            />
             <Text style={styles.headerTitle}>Parties</Text>
           </View>
-          <Text style={styles.headerSubtitle}>{parties.length} part{parties.length !== 1 ? 'ies' : 'y'} registered</Text>
+          <Text style={styles.headerSubtitle}>
+            {parties.length} part{parties.length !== 1 ? 'ies' : 'y'} registered
+          </Text>
         </View>
         <View style={styles.headerRight} />
       </View>
 
-      <TouchableOpacity onPress={() => navigation.navigate('PartyDetails', { to: 'All parties' })} style={{ padding: 16 }} accessibilityRole="button"><Text style={{ color: colors.primary, fontWeight: '700' }}>All parties — complete table</Text></TouchableOpacity>
+      <TouchableOpacity
+        onPress={() =>
+          navigation.navigate('PartyDetails', { to: 'All parties' })
+        }
+        style={{ padding: 16 }}
+        accessibilityRole="button"
+      >
+        <Text style={{ color: colors.primary, fontWeight: '700' }}>
+          All parties — complete table
+        </Text>
+      </TouchableOpacity>
       <View style={styles.searchContainer}>
         <TextInput
-          style={[styles.searchInput, { backgroundColor: colors.surface, color: colors.text }]}
+          style={[
+            styles.searchInput,
+            { backgroundColor: colors.surface, color: colors.text },
+          ]}
           placeholder="Search parties..."
           placeholderTextColor={colors.textSecondary}
           value={searchQuery}
@@ -99,7 +157,9 @@ const PartyListScreen = () => {
 
       {filteredParties.length === 0 ? (
         <View style={styles.emptyContainer}>
-          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>No parties found</Text>
+          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+            No parties found
+          </Text>
         </View>
       ) : (
         <FlatList
@@ -108,7 +168,11 @@ const PartyListScreen = () => {
           keyExtractor={item => item.id}
           contentContainerStyle={styles.listContent}
           refreshing={loading}
-          onRefresh={loadParties}
+          onRefresh={() => loadParties(true)}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          initialNumToRender={10}
+          windowSize={5}
         />
       )}
     </View>

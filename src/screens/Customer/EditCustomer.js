@@ -1,3 +1,4 @@
+import { referenceCache } from '../../services/referenceCache';
 import { workspaceCollection, assertWritableWorkspace } from '../../services/workspace';
 import React, { useMemo, useState } from 'react';
 import {
@@ -104,6 +105,7 @@ const EditCustomer = () => {
 
       const customerDoc = doc(customersRef, customer.id);
       await updateDoc(customerDoc, customerDataToSave);
+      referenceCache.invalidate();
 
       Alert.alert('Success', 'Customer updated successfully!', [
         {

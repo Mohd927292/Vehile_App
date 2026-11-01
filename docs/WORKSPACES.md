@@ -62,6 +62,8 @@ Run `.\scripts\backup-workspaces.ps1` for a complete current app backup: all eig
 
 ## Pair tables and drafts
 
+Release 1.3 uses explicit vehicle tabs and mounts one active vehicle form. Suggestions use a keyboard-aware scrolling overlay. A bounded actor/workspace-scoped local cache reuses lightweight suggestions for 60 seconds and summary reads for 30 seconds; successful mutations invalidate it. Pull-to-refresh forces a summary read. Authoritative trip queries, cursor paging and transactions remain uncached at the application layer. See `RELEASE_1_3.md` for offline fallback limits and verification.
+
 `tripEntries/{tripId}` preserves a vehicle tab and its route pairs. `loads/{tripId}__{pairIndex}` stores one pair per row, with the same vehicle/date/driver plus exact From/To text and a stable `partyId`. Trip writes update both representations and their summaries in a transaction. IDs supplied by saved drafts make retried creation idempotent.
 
 Individual vehicles, All vehicles, individual parties, and All parties use the same `TripTable`. Party queries match one `partyId`; vehicle queries match a normalized `vehicleKey`. Pages contain at most 40 rows. Search uses indexed word prefixes across the complete selected scope. Date filters and date/created/amount sorting use deployed indexes. Date ranges require trip-date order. Legacy root browsing is read-only and retains limited filters.

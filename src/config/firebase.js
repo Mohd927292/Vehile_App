@@ -1,3 +1,4 @@
+import { referenceCache } from '../services/referenceCache';
 import { loadRecords, searchKey } from '../utils/loadRecords';
 import { getApps, initializeApp } from '@react-native-firebase/app';
 import {
@@ -16,6 +17,7 @@ import {
 } from '@react-native-firebase/firestore';
 import {
   workspaceCollections,
+  getWorkspaceId,
   assertWritableWorkspace,
 } from '../services/workspace';
 import { getAuth } from '@react-native-firebase/auth';
@@ -191,6 +193,9 @@ const tripService = {
           { merge: true },
         );
       return tripRef.id;
+    }).then(result => {
+      referenceCache.invalidate();
+      return result;
     });
   },
 
@@ -210,6 +215,9 @@ const tripService = {
       for (const load of loadRecords(tripId, snapshot.data()))
         transaction.delete(doc(refs.loads, load.id));
       transaction.delete(tripRef);
+    }).then(result => {
+      referenceCache.invalidate();
+      return result;
     });
   },
 
@@ -234,6 +242,9 @@ const tripService = {
       for (const { id, ...load } of loadRecords(tripId, restored))
         transaction.set(doc(refs.loads, id), load);
       transaction.delete(archiveRef);
+    }).then(result => {
+      referenceCache.invalidate();
+      return result;
     });
   },
 
@@ -290,6 +301,9 @@ const tripService = {
         updatedAt: serverTimestamp(),
         updatedBy: authInstance.currentUser.uid,
       });
+    }).then(result => {
+      referenceCache.invalidate();
+      return result;
     });
   },
 
@@ -378,21 +392,45 @@ const vehicleTripService = {
     const snapshot = await getDoc(doc(refs.vehicles, vehicleKey(vehicleNo)));
     return snapshot.exists() ? { id: snapshot.id, ...snapshot.data() } : null;
   },
-  getVehicleSummaries: async () => {
-    const refs = workspaceCollections();
-    const snapshot = await getDocs(refs.vehicles);
-    return snapshot.docs
-      .map(item => ({ id: item.id, ...item.data() }))
-      .filter(item => Number(item.loadCount) > 0)
-      .sort((a, b) => String(a.vehicleNo).localeCompare(String(b.vehicleNo)));
+  getVehicleSummaries: async ({ forceRefresh = false } = {}) => {
+    const actor = authInstance.currentUser?.uid;
+    if (!actor) throw new Error('Sign in before loading account summaries.');
+    const owner = getWorkspaceId();
+    const refs = workspaceCollections(owner);
+    const scope = `${actor}:${owner}`;
+    return referenceCache.read(
+      scope,
+      'vehicleSummaries',
+      async () => {
+        const snapshot = await getDocs(refs.vehicles);
+        return snapshot.docs
+          .map(item => ({ id: item.id, ...item.data() }))
+          .filter(item => Number(item.loadCount) > 0)
+          .sort((a, b) =>
+            String(a.vehicleNo).localeCompare(String(b.vehicleNo)),
+          );
+      },
+      { ttl: 30000, forceRefresh },
+    );
   },
-  getPartySummaries: async () => {
-    const refs = workspaceCollections();
-    const snapshot = await getDocs(refs.parties);
-    return snapshot.docs
-      .map(item => ({ id: item.id, ...item.data() }))
-      .filter(item => Number(item.loadCount) > 0)
-      .sort((a, b) => String(a.to).localeCompare(String(b.to)));
+  getPartySummaries: async ({ forceRefresh = false } = {}) => {
+    const actor = authInstance.currentUser?.uid;
+    if (!actor) throw new Error('Sign in before loading account summaries.');
+    const owner = getWorkspaceId();
+    const refs = workspaceCollections(owner);
+    const scope = `${actor}:${owner}`;
+    return referenceCache.read(
+      scope,
+      'partySummaries',
+      async () => {
+        const snapshot = await getDocs(refs.parties);
+        return snapshot.docs
+          .map(item => ({ id: item.id, ...item.data() }))
+          .filter(item => Number(item.loadCount) > 0)
+          .sort((a, b) => String(a.to).localeCompare(String(b.to)));
+      },
+      { ttl: 30000, forceRefresh },
+    );
   },
   getPartySummary: async partyId => {
     const refs = workspaceCollections();

@@ -1,5 +1,5 @@
 import { workspaceCollection, getWorkspaceId } from '../../services/workspace';
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   View,
   StyleSheet,
@@ -7,7 +7,7 @@ import {
   ScrollView,
   Platform,
   KeyboardAvoidingView,
-  Dimensions,
+  Keyboard,
   AppState,
   TouchableOpacity,
 } from 'react-native';
@@ -20,6 +20,8 @@ import {
   Title,
   Appbar,
   Provider as PaperProvider,
+  MD3LightTheme,
+  MD3DarkTheme,
   Dialog,
   Portal,
   Paragraph,
@@ -43,6 +45,7 @@ import {
 } from '@react-native-firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '../../hooks/useTheme';
+import { createDraftWriter } from '../../utils/draftWriter';
 
 const draftKey = scope => `tripEntryDraft:${scope}`;
 
@@ -81,17 +84,32 @@ export const clearDraft = async workspaceId => {
 const TripEntryScreen = () => {
   const workspaceId = useRef(getWorkspaceId()).current;
   const draftScope = useRef(`${auth.currentUser.uid}:${workspaceId}`).current;
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
+  const paperTheme = useMemo(() => {
+    const base = isDark ? MD3DarkTheme : MD3LightTheme;
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        primary: colors.primary,
+        onPrimary: '#ffffff',
+        background: colors.background,
+        surface: colors.surface,
+        onSurface: colors.text,
+        onSurfaceVariant: colors.textSecondary,
+        outline: colors.border,
+      },
+    };
+  }, [colors, isDark]);
   const navigation = useNavigation();
-  const screenWidth = Dimensions.get('window').width;
   const [hydrated, setHydrated] = useState(false);
-  const [trips, setTrips] = useState([
+  const [trips, setTrips] = useState(() => [
     {
       clientId: tripService.newTripId(),
       vehicleNo: '',
       driverName: '',
       amount: '',
-      locations: [{ from: '', to: '' }],
+      locations: [{ localId: tripService.newTripId(), from: '', to: '' }],
       date: new Date(),
     },
   ]);
@@ -107,8 +125,28 @@ const TripEntryScreen = () => {
     tripIndex: -1,
     locationIndex: -1,
   });
-  const tripsScrollRef = useRef(null);
-  const [pendingScrollIndex, setPendingScrollIndex] = useState(null);
+  const [dismissSignal, setDismissSignal] = useState(0);
+  const formScroll = useRef(null);
+  const tabStrip = useRef(null);
+  const tabLayouts = useRef(new Map());
+  const tabViewport = useRef(0);
+  const revealTab = () => {
+    const layout = tabLayouts.current.get(trips[currentTripIndex]?.clientId);
+    if (layout)
+      tabStrip.current?.scrollTo({
+        x: Math.max(0, layout.x - (tabViewport.current - layout.width) / 2),
+        animated: false,
+      });
+  };
+  useEffect(() => {
+    formScroll.current?.scrollTo({ y: 0, animated: false });
+    revealTab();
+    // Layout callbacks also reveal newly added tabs after their first measurement.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTripIndex]);
+  const mounted = useRef(true);
+  const currentForm = useRef(null);
+  currentForm.current = { trips, currentTripIndex };
 
   // Ordered local draft persistence.
   const submittingRef = useRef(false);
@@ -116,19 +154,26 @@ const TripEntryScreen = () => {
 
   const [draftStatus, setDraftStatus] = useState('');
   const latestDraft = useRef(null);
-  const draftQueue = useRef(Promise.resolve());
+  const draftWriter = useRef(null);
+  if (!draftWriter.current) {
+    draftWriter.current = createDraftWriter(data =>
+      saveDraft(data, draftScope),
+    );
+  }
   const persistDraft = () => {
-    if (!latestDraft.current || completedRef.current) return;
-    const data = latestDraft.current;
-    setDraftStatus('Saving draft…');
-    draftQueue.current = draftQueue.current
-      .then(() => saveDraft(data, draftScope))
-      .then(() => setDraftStatus('Draft saved on this device'))
-      .catch(() =>
-        setDraftStatus(
-          'Draft could not be saved. Keep this screen open and try again.',
-        ),
-      );
+    if (!latestDraft.current || completedRef.current) return Promise.resolve();
+    if (mounted.current) setDraftStatus('Saving draft…');
+    return draftWriter.current.enqueue(latestDraft.current).then(
+      () => {
+        if (mounted.current) setDraftStatus('Draft saved on this device');
+      },
+      () => {
+        if (mounted.current)
+          setDraftStatus(
+            'Draft could not be saved. Keep this screen open and try again.',
+          );
+      },
+    );
   };
   useEffect(() => {
     if (!hydrated || completedRef.current) return;
@@ -142,6 +187,7 @@ const TripEntryScreen = () => {
       if (state !== 'active') persistDraft();
     });
     return () => {
+      mounted.current = false;
       persistDraft();
       subscription.remove();
     };
@@ -150,8 +196,10 @@ const TripEntryScreen = () => {
 
   // Step 2: Restore draft trips on mount
   useEffect(() => {
+    let active = true;
     (async () => {
       const data = await loadDraft(draftScope);
+      if (!active) return;
       if (
         data &&
         Array.isArray(data.trips) &&
@@ -162,6 +210,13 @@ const TripEntryScreen = () => {
         const tripsWithDateObjs = data.trips.map(trip => ({
           ...trip,
           clientId: trip.clientId || tripService.newTripId(),
+          locations: (trip.locations?.length
+            ? trip.locations
+            : [{ from: '', to: '' }]
+          ).map(location => ({
+            ...location,
+            localId: location.localId || tripService.newTripId(),
+          })),
           date:
             trip.date && !isNaN(new Date(trip.date).getTime())
               ? new Date(trip.date)
@@ -169,22 +224,18 @@ const TripEntryScreen = () => {
         }));
         setTrips(tripsWithDateObjs);
         setCurrentTripIndex(
-          Math.min(data.currentTripIndex, Math.max(data.trips.length - 1, 0)),
+          Math.max(
+            0,
+            Math.min(Math.floor(data.currentTripIndex), data.trips.length - 1),
+          ),
         );
-        // Wait for layout, then restore the selected vehicle tab
-        setTimeout(() => {
-          if (tripsScrollRef.current) {
-            const idx = Math.min(data.currentTripIndex, data.trips.length - 1);
-            tripsScrollRef.current.scrollTo?.({
-              x: idx * screenWidth,
-              animated: false,
-            });
-          }
-        }, 200);
       }
       setHydrated(true);
     })();
-  }, [screenWidth, draftScope]);
+    return () => {
+      active = false;
+    };
+  }, [draftScope]);
 
   const formatDate = date => {
     const d = new Date(date);
@@ -199,6 +250,8 @@ const TripEntryScreen = () => {
   };
 
   const showDatePicker = tripIndex => {
+    Keyboard.dismiss();
+    setDismissSignal(signal => signal + 1);
     setDatePickerState({ show: true, tripIndex });
   };
 
@@ -215,7 +268,17 @@ const TripEntryScreen = () => {
     }
   };
 
+  const selectTrip = index => {
+    if (loading) return;
+    Keyboard.dismiss();
+    setDismissSignal(signal => signal + 1);
+    setCurrentTripIndex(Math.max(0, Math.min(index, trips.length - 1)));
+  };
+
   const addTrip = () => {
+    if (loading) return;
+    Keyboard.dismiss();
+    setDismissSignal(signal => signal + 1);
     const newIndex = trips.length; // index of the trip we are going to add
     setTrips([
       ...trips,
@@ -224,27 +287,17 @@ const TripEntryScreen = () => {
         vehicleNo: '',
         driverName: '',
         amount: '',
-        locations: [{ from: '', to: '' }],
+        locations: [{ localId: tripService.newTripId(), from: '', to: '' }],
         date: new Date(),
       },
     ]);
-    setPendingScrollIndex(newIndex);
+    setCurrentTripIndex(newIndex);
   };
 
-  useEffect(() => {
-    if (
-      pendingScrollIndex !== null &&
-      trips.length > pendingScrollIndex &&
-      tripsScrollRef.current
-    ) {
-      const x = pendingScrollIndex * screenWidth;
-      tripsScrollRef.current.scrollTo({ x, animated: true });
-      setCurrentTripIndex(pendingScrollIndex);
-      setPendingScrollIndex(null);
-    }
-  }, [pendingScrollIndex, trips.length, screenWidth]);
-
   const removeTrip = tripIndex => {
+    if (loading) return;
+    Keyboard.dismiss();
+    setDismissSignal(signal => signal + 1);
     if (trips.length > 1) {
       const nextIndex =
         currentTripIndex > tripIndex
@@ -252,7 +305,6 @@ const TripEntryScreen = () => {
           : Math.min(currentTripIndex, trips.length - 2);
       setTrips(previous => previous.filter((_, i) => i !== tripIndex));
       setCurrentTripIndex(nextIndex);
-      setPendingScrollIndex(nextIndex);
     }
   };
 
@@ -268,13 +320,20 @@ const TripEntryScreen = () => {
     setTrips(previous =>
       previous.map((trip, index) =>
         index === tripIndex
-          ? { ...trip, locations: [...trip.locations, { from: '', to: '' }] }
+          ? {
+              ...trip,
+              locations: [
+                ...trip.locations,
+                { localId: tripService.newTripId(), from: '', to: '' },
+              ],
+            }
           : trip,
       ),
     );
   };
 
   const removeLocationPair = (tripIndex, locationIndex) => {
+    Keyboard.dismiss();
     setTrips(previous =>
       previous.map((trip, index) =>
         index === tripIndex && trip.locations.length > 1
@@ -345,7 +404,7 @@ const TripEntryScreen = () => {
       return !snapshot.empty;
     } catch (error) {
       console.error('Error validating customer:', error);
-      return false;
+      throw error;
     }
   };
 
@@ -357,10 +416,26 @@ const TripEntryScreen = () => {
   // Validate location on blur
   const handleLocationBlur = async (tripIndex, locationIndex, field, value) => {
     if (field !== 'to') return;
+    if (submittingRef.current) return;
     const trimmedValue = value.replace(/\s+/g, ' ').trim();
-    if (trimmedValue && trimmedValue.length > 0) {
+    const formId = currentForm.current.trips[tripIndex]?.clientId;
+    const pairId =
+      currentForm.current.trips[tripIndex]?.locations[locationIndex]?.localId;
+    if (!trimmedValue) return;
+    try {
       const isValid = await validateCustomer(trimmedValue);
-      if (!isValid) {
+      const latest = currentForm.current;
+      const pair = latest.trips[tripIndex]?.locations[locationIndex];
+      if (
+        !mounted.current ||
+        submittingRef.current ||
+        latest.currentTripIndex !== tripIndex ||
+        latest.trips[tripIndex]?.clientId !== formId ||
+        pair?.localId !== pairId ||
+        pair.to.replace(/\s+/g, ' ').trim() !== trimmedValue
+      )
+        return;
+      if (!isValid)
         setCustomerDialog({
           visible: true,
           field,
@@ -368,7 +443,9 @@ const TripEntryScreen = () => {
           locationIndex,
           customerName: trimmedValue,
         });
-      }
+    } catch (_) {
+      // A network error is not proof that a destination is unregistered.
+      // Submission shows the actionable verification error and retains the draft.
     }
   };
 
@@ -431,6 +508,8 @@ const TripEntryScreen = () => {
   const handleSubmit = async () => {
     if (submittingRef.current || completedRef.current) return;
     submittingRef.current = true;
+    Keyboard.dismiss();
+    setDismissSignal(signal => signal + 1);
     setLoading(true);
 
     // Validate all trips
@@ -444,26 +523,38 @@ const TripEntryScreen = () => {
       }
     }
 
-    // Validate all customers exist
-    for (let i = 0; i < trips.length; i++) {
-      for (let j = 0; j < trips[i].locations.length; j++) {
-        const { to } = trips[i].locations[j];
-        const trimmedTo = to.replace(/\s+/g, ' ').trim();
-        if (trimmedTo) {
-          const isValid = await validateCustomer(trimmedTo);
-          if (!isValid) {
-            Alert.alert(
-              'Customer Not Found',
-              `Customer "${trimmedTo}" in trip ${
-                i + 1
-              } not found. Please add customer first.`,
-            );
-            submittingRef.current = false;
-            setLoading(false);
-            return;
+    // Check each distinct destination once, even when many vehicle tabs share it.
+    const checkedCustomers = new Set();
+    try {
+      for (let i = 0; i < trips.length; i++) {
+        for (let j = 0; j < trips[i].locations.length; j++) {
+          const { to } = trips[i].locations[j];
+          const trimmedTo = to.replace(/\s+/g, ' ').trim();
+          if (trimmedTo && !checkedCustomers.has(trimmedTo.toLowerCase())) {
+            const isValid = await validateCustomer(trimmedTo);
+            if (!isValid) {
+              Alert.alert(
+                'Customer Not Found',
+                `Customer "${trimmedTo}" in trip ${
+                  i + 1
+                } not found. Please add customer first.`,
+              );
+              submittingRef.current = false;
+              setLoading(false);
+              return;
+            }
+            checkedCustomers.add(trimmedTo.toLowerCase());
           }
         }
       }
+    } catch (_) {
+      Alert.alert(
+        'Unable to verify customers',
+        'Check your connection and try again. Your draft is still saved.',
+      );
+      submittingRef.current = false;
+      setLoading(false);
+      return;
     }
     const results = { success: 0, failed: 0, errors: [] };
     const failedTrips = [];
@@ -499,7 +590,7 @@ const TripEntryScreen = () => {
 
       if (results.success === trips.length) {
         completedRef.current = true;
-        await draftQueue.current;
+        await draftWriter.current.flush();
         await clearDraft(draftScope);
         Alert.alert(
           'Success',
@@ -509,11 +600,8 @@ const TripEntryScreen = () => {
       } else {
         setTrips(failedTrips);
         setCurrentTripIndex(0);
-        await saveDraft(
-          { trips: failedTrips, currentTripIndex: 0 },
-          draftScope,
-        );
-        setPendingScrollIndex(0);
+        latestDraft.current = { trips: failedTrips, currentTripIndex: 0 };
+        await draftWriter.current.enqueue(latestDraft.current);
         const message = `${results.success} trips saved, ${
           results.failed
         } failed.\n${results.errors.join('\n')}`;
@@ -528,9 +616,11 @@ const TripEntryScreen = () => {
     }
   };
 
+  const tripIndex = currentTripIndex;
+  const trip = trips[tripIndex];
   if (!hydrated) return null; // 👈 Wait for hydration before showing anything
   return (
-    <PaperProvider>
+    <PaperProvider theme={paperTheme}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -552,6 +642,8 @@ const TripEntryScreen = () => {
               mode="contained"
               compact
               onPress={addTrip}
+              disabled={loading}
+              accessibilityLabel="Add vehicle trip"
               buttonColor="#1e40af"
               textColor="#ffffff"
               // contentStyle={styles.headerButtonContent}
@@ -565,6 +657,8 @@ const TripEntryScreen = () => {
                 mode="contained"
                 compact
                 onPress={() => removeTrip(currentTripIndex)}
+                disabled={loading}
+                accessibilityLabel="Remove current vehicle trip"
                 buttonColor="#dc2626"
                 textColor="#ffffff"
                 contentStyle={styles.headerButtonContent}
@@ -589,308 +683,351 @@ const TripEntryScreen = () => {
           </Paragraph>
         )}
 
+        {trips.length > 1 && (
+          <View style={{ backgroundColor: colors.surface }}>
+            <ScrollView
+              ref={tabStrip}
+              onLayout={event => {
+                tabViewport.current = event.nativeEvent.layout.width;
+                revealTab();
+              }}
+              onContentSizeChange={revealTab}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.tabBar}
+            >
+              {trips.map((item, index) => (
+                <Button
+                  key={item.clientId}
+                  onLayout={event => {
+                    tabLayouts.current.set(
+                      item.clientId,
+                      event.nativeEvent.layout,
+                    );
+                    if (index === currentTripIndex) revealTab();
+                  }}
+                  mode={index === currentTripIndex ? 'contained' : 'outlined'}
+                  onPress={() => selectTrip(index)}
+                  disabled={loading}
+                  accessibilityLabel={`Open vehicle trip ${index + 1}`}
+                  accessibilityState={{ selected: index === currentTripIndex }}
+                  style={styles.tab}
+                  buttonColor={
+                    index === currentTripIndex ? colors.primary : undefined
+                  }
+                  textColor={
+                    index === currentTripIndex ? '#fff' : colors.primary
+                  }
+                >
+                  {`Trip ${index + 1}${
+                    item.vehicleNo ? ' · ' + item.vehicleNo : ''
+                  }`}
+                </Button>
+              ))}
+            </ScrollView>
+            <View style={styles.pageControls}>
+              <Button
+                icon="chevron-left"
+                disabled={loading || currentTripIndex === 0}
+                onPress={() => selectTrip(currentTripIndex - 1)}
+              >
+                Previous vehicle
+              </Button>
+              <Button
+                icon="chevron-right"
+                disabled={loading || currentTripIndex === trips.length - 1}
+                onPress={() => selectTrip(currentTripIndex + 1)}
+              >
+                Next vehicle
+              </Button>
+            </View>
+          </View>
+        )}
         <ScrollView
+          ref={formScroll}
           style={[styles.container, { backgroundColor: colors.background }]}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ flexGrow: 1 }}
-          enableOnAndroid={true}
+          keyboardDismissMode="on-drag"
+          onScrollBeginDrag={() => setDismissSignal(signal => signal + 1)}
+          contentContainerStyle={styles.formContent}
         >
-          <ScrollView
-            ref={tripsScrollRef}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            pagingEnabled
-            snapToInterval={screenWidth}
-            decelerationRate="fast"
-            keyboardShouldPersistTaps="handled"
-            onScroll={event => {
-              const scrollX = event.nativeEvent.contentOffset.x;
-              const index = Math.round(scrollX / screenWidth);
-              setCurrentTripIndex(Math.max(0, Math.min(index, trips.length - 1)));
-            }}
-            scrollEventThrottle={16}
-          >
-            <View style={styles.tripsContainer}>
-              {trips.map((trip, tripIndex) => (
-                <Card
-                  key={trip.clientId}
-                  style={[styles.tripCard, { backgroundColor: colors.surface }]}
-                >
-                  <Card.Content>
-                    <TextInput
-                      label="Date *"
-                      value={formatDateForDisplay(trip.date)}
-                      mode="outlined"
-                      style={[
-                        styles.input,
-                        { backgroundColor: colors.surface },
-                      ]}
-                      theme={{
-                        colors: {
-                          onSurfaceVariant: colors.text,
-                          color: colors.text,
-                          outline: colors.border,
-                        },
-                      }}
-                      editable={false}
-                      right={
-                        <TextInput.Icon
-                          icon="calendar"
-                          color={colors.primary}
-                          onPress={() => showDatePicker(tripIndex)}
-                        />
-                      }
-                      outlineColor={colors.border}
-                      activeOutlineColor={colors.primary}
-                      selectionColor={colors.primary}
-                      textColor={colors.text}
-                      placeholderTextColor={colors.textSecondary}
+          <View pointerEvents={loading ? 'none' : 'auto'}>
+            <Card
+              style={[styles.tripCard, { backgroundColor: colors.surface }]}
+            >
+              <Card.Content>
+                <TextInput
+                  label="Date *"
+                  value={formatDateForDisplay(trip.date)}
+                  mode="outlined"
+                  style={[styles.input, { backgroundColor: colors.surface }]}
+                  theme={{
+                    colors: {
+                      onSurfaceVariant: colors.text,
+                      color: colors.text,
+                      outline: colors.border,
+                    },
+                  }}
+                  editable={false}
+                  right={
+                    <TextInput.Icon
+                      icon="calendar"
+                      color={colors.primary}
+                      onPress={() => showDatePicker(tripIndex)}
                     />
+                  }
+                  outlineColor={colors.border}
+                  activeOutlineColor={colors.primary}
+                  selectionColor={colors.primary}
+                  textColor={colors.text}
+                  placeholderTextColor={colors.textSecondary}
+                />
 
-                    <AutoSuggestInput
-                      label="Vehicle Number *"
-                      value={trip.vehicleNo}
-                      onChangeText={text =>
-                        updateTrip(tripIndex, 'vehicleNo', text)
-                      }
-                      onSuggestionSelect={suggestion =>
-                        handleVehicleSuggestion(tripIndex, suggestion)
-                      }
-                      getSuggestions={getVehicleSuggestions}
-                      placeholder="Enter vehicle number"
-                      autoCapitalize="characters"
-                      style={[
-                        styles.input,
-                        { zIndex: 30, backgroundColor: colors.surface },
-                      ]}
-                      theme={{
-                        colors: {
-                          onSurfaceVariant: colors.text,
-                          outline: colors.border,
-                        },
-                      }}
-                      outlineColor={colors.border}
-                      activeOutlineColor={colors.primary}
-                      selectionColor={colors.primary}
-                      textColor={colors.text}
-                      placeholderTextColor={colors.textSecondary}
-                    />
+                <AutoSuggestInput
+                  dismissSignal={dismissSignal}
+                  label="Vehicle Number *"
+                  value={trip.vehicleNo}
+                  onChangeText={text =>
+                    updateTrip(tripIndex, 'vehicleNo', text)
+                  }
+                  onSuggestionSelect={suggestion =>
+                    handleVehicleSuggestion(tripIndex, suggestion)
+                  }
+                  getSuggestions={getVehicleSuggestions}
+                  placeholder="Enter vehicle number"
+                  autoCapitalize="characters"
+                  style={[
+                    styles.input,
+                    { zIndex: 30, backgroundColor: colors.surface },
+                  ]}
+                  theme={{
+                    colors: {
+                      onSurfaceVariant: colors.text,
+                      outline: colors.border,
+                    },
+                  }}
+                  outlineColor={colors.border}
+                  activeOutlineColor={colors.primary}
+                  selectionColor={colors.primary}
+                  textColor={colors.text}
+                  placeholderTextColor={colors.textSecondary}
+                />
 
-                    <AutoSuggestInput
-                      label="Driver Name *"
-                      multiline
-                      submitBehavior="newline"
-                      blurOnSubmit={false}
-                      value={trip.driverName}
-                      onChangeText={text =>
-                        updateTrip(tripIndex, 'driverName', text)
-                      }
-                      onSuggestionSelect={suggestion =>
-                        handleDriverSuggestion(tripIndex, suggestion)
-                      }
-                      getSuggestions={getDriverSuggestions}
-                      placeholder="Enter driver name"
-                      autoCapitalize="characters"
-                      style={[
-                        styles.input,
-                        { zIndex: 20, backgroundColor: colors.surface },
-                      ]}
-                      theme={{
-                        colors: {
-                          onSurfaceVariant: colors.text,
-                          outline: colors.border,
-                        },
-                      }}
-                      outlineColor={colors.border}
-                      activeOutlineColor={colors.primary}
-                      selectionColor={colors.primary}
-                      textColor={colors.text}
-                      placeholderTextColor={colors.textSecondary}
-                    />
+                <AutoSuggestInput
+                  dismissSignal={dismissSignal}
+                  label="Driver Name *"
+                  multiline
+                  submitBehavior="newline"
+                  blurOnSubmit={false}
+                  value={trip.driverName}
+                  onChangeText={text =>
+                    updateTrip(tripIndex, 'driverName', text)
+                  }
+                  onSuggestionSelect={suggestion =>
+                    handleDriverSuggestion(tripIndex, suggestion)
+                  }
+                  getSuggestions={getDriverSuggestions}
+                  placeholder="Enter driver name"
+                  autoCapitalize="characters"
+                  style={[
+                    styles.input,
+                    { zIndex: 20, backgroundColor: colors.surface },
+                  ]}
+                  theme={{
+                    colors: {
+                      onSurfaceVariant: colors.text,
+                      outline: colors.border,
+                    },
+                  }}
+                  outlineColor={colors.border}
+                  activeOutlineColor={colors.primary}
+                  selectionColor={colors.primary}
+                  textColor={colors.text}
+                  placeholderTextColor={colors.textSecondary}
+                />
 
-                    <TextInput
-                      label="Amount"
-                      value={trip.amount}
-                      onChangeText={text =>
-                        updateTrip(tripIndex, 'amount', text)
-                      }
-                      placeholder="Enter amount (optional)"
-                      keyboardType="numeric"
-                      mode="outlined"
-                      style={[
-                        styles.input,
-                        { zIndex: 1, backgroundColor: colors.surface },
-                      ]}
-                      theme={{
-                        colors: {
-                          onSurfaceVariant: colors.text,
-                          outline: colors.border,
-                        },
-                      }}
-                      outlineColor={colors.border}
-                      activeOutlineColor={colors.primary}
-                      selectionColor={colors.primary}
-                      textColor={colors.text}
-                      placeholderTextColor={colors.textSecondary}
-                    />
+                <TextInput
+                  label="Amount"
+                  value={trip.amount}
+                  onChangeText={text => updateTrip(tripIndex, 'amount', text)}
+                  placeholder="Enter amount (optional)"
+                  keyboardType="numeric"
+                  mode="outlined"
+                  style={[
+                    styles.input,
+                    { zIndex: 1, backgroundColor: colors.surface },
+                  ]}
+                  theme={{
+                    colors: {
+                      onSurfaceVariant: colors.text,
+                      outline: colors.border,
+                    },
+                  }}
+                  outlineColor={colors.border}
+                  activeOutlineColor={colors.primary}
+                  selectionColor={colors.primary}
+                  textColor={colors.text}
+                  placeholderTextColor={colors.textSecondary}
+                />
 
-                    {trip.locations.map((location, locationIndex) => (
-                      <Card
-                        key={locationIndex}
-                        style={[
-                          styles.locationCard,
-                          {
-                            backgroundColor: colors.surface,
-                            borderColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <Card.Content>
-                          <View style={styles.locationHeader}>
-                            <Title
-                              style={[
-                                styles.locationTitle,
-                                {
-                                  color: colors.onPrimary,
-                                  backgroundColor: colors.primary,
-                                },
-                              ]}
+                {trip.locations.map((location, locationIndex) => (
+                  <Card
+                    key={location.localId}
+                    style={[
+                      styles.locationCard,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <Card.Content>
+                      <View style={styles.locationHeader}>
+                        <Title
+                          style={[
+                            styles.locationTitle,
+                            {
+                              color: colors.onPrimary,
+                              backgroundColor: colors.primary,
+                            },
+                          ]}
+                        >
+                          {locationIndex + 1}
+                        </Title>
+                        <View style={styles.locationActions}>
+                          <Button
+                            mode="contained"
+                            compact
+                            onPress={() => addLocationPair(tripIndex)}
+                            buttonColor="#059669"
+                            textColor="#ffffff"
+                            contentStyle={styles.locationButtonContent}
+                            style={styles.addLocationButton}
+                            labelStyle={styles.locationButtonLabel}
+                          >
+                            +
+                          </Button>
+                          {trip.locations.length > 1 && (
+                            <Button
+                              mode="contained"
+                              compact
+                              onPress={() =>
+                                removeLocationPair(tripIndex, locationIndex)
+                              }
+                              buttonColor="#b91c1c"
+                              textColor="#ffffff"
+                              contentStyle={styles.locationButtonContent}
+                              style={styles.removeLocationButton}
+                              labelStyle={styles.locationButtonLabel}
                             >
-                              {locationIndex + 1}
-                            </Title>
-                            <View style={styles.locationActions}>
-                              <Button
-                                mode="contained"
-                                compact
-                                onPress={() => addLocationPair(tripIndex)}
-                                buttonColor="#059669"
-                                textColor="#ffffff"
-                                contentStyle={styles.locationButtonContent}
-                                style={styles.addLocationButton}
-                                labelStyle={styles.locationButtonLabel}
-                              >
-                                +
-                              </Button>
-                              {trip.locations.length > 1 && (
-                                <Button
-                                  mode="contained"
-                                  compact
-                                  onPress={() =>
-                                    removeLocationPair(tripIndex, locationIndex)
-                                  }
-                                  buttonColor="#b91c1c"
-                                  textColor="#ffffff"
-                                  contentStyle={styles.locationButtonContent}
-                                  style={styles.removeLocationButton}
-                                  labelStyle={styles.locationButtonLabel}
-                                >
-                                  -
-                                </Button>
-                              )}
-                            </View>
-                          </View>
+                              -
+                            </Button>
+                          )}
+                        </View>
+                      </View>
 
-                          <AutoSuggestInput
-                            multiline
-                            submitBehavior="newline"
-                            blurOnSubmit={false}
-                            textAlignVertical="top"
-                            label="From Location *"
-                            value={location.from}
-                            onChangeText={text =>
-                              handleLocationChange(
-                                tripIndex,
-                                locationIndex,
-                                'from',
-                                text,
-                              )
-                            }
-                            onSuggestionSelect={suggestion =>
-                              handleLocationSuggestion(
-                                tripIndex,
-                                locationIndex,
-                                'from',
-                                suggestion,
-                              )
-                            }
-                            getSuggestions={getFromLocationSuggestions}
-                            placeholder="Enter from location"
-                            autoCapitalize="characters"
-                            style={[
-                              styles.input,
-                              { zIndex: 20, backgroundColor: colors.surface },
-                            ]}
-                            theme={{
-                              colors: {
-                                onSurfaceVariant: colors.text,
-                                outline: colors.border,
-                              },
-                            }}
-                            outlineColor={colors.border}
-                            activeOutlineColor={colors.primary}
-                            selectionColor={colors.primary}
-                            textColor={colors.text}
-                            placeholderTextColor={colors.textSecondary}
-                          />
+                      <AutoSuggestInput
+                        dismissSignal={dismissSignal}
+                        multiline
+                        submitBehavior="newline"
+                        blurOnSubmit={false}
+                        textAlignVertical="top"
+                        label="From Location *"
+                        value={location.from}
+                        onChangeText={text =>
+                          handleLocationChange(
+                            tripIndex,
+                            locationIndex,
+                            'from',
+                            text,
+                          )
+                        }
+                        onSuggestionSelect={suggestion =>
+                          handleLocationSuggestion(
+                            tripIndex,
+                            locationIndex,
+                            'from',
+                            suggestion,
+                          )
+                        }
+                        getSuggestions={getFromLocationSuggestions}
+                        placeholder="Enter from location"
+                        autoCapitalize="characters"
+                        style={[
+                          styles.input,
+                          { zIndex: 20, backgroundColor: colors.surface },
+                        ]}
+                        theme={{
+                          colors: {
+                            onSurfaceVariant: colors.text,
+                            outline: colors.border,
+                          },
+                        }}
+                        outlineColor={colors.border}
+                        activeOutlineColor={colors.primary}
+                        selectionColor={colors.primary}
+                        textColor={colors.text}
+                        placeholderTextColor={colors.textSecondary}
+                      />
 
-                          <AutoSuggestInput
-                            multiline
-                            submitBehavior="newline"
-                            blurOnSubmit={false}
-                            textAlignVertical="top"
-                            label="To Location *"
-                            value={location.to}
-                            onChangeText={text =>
-                              handleLocationChange(
-                                tripIndex,
-                                locationIndex,
-                                'to',
-                                text,
-                              )
-                            }
-                            onSuggestionSelect={suggestion =>
-                              handleLocationSuggestion(
-                                tripIndex,
-                                locationIndex,
-                                'to',
-                                suggestion,
-                              )
-                            }
-                            onBlur={value =>
-                              handleLocationBlur(
-                                tripIndex,
-                                locationIndex,
-                                'to',
-                                value,
-                              )
-                            }
-                            getSuggestions={getCustomerSuggestions}
-                            placeholder="Enter to location"
-                            autoCapitalize="characters"
-                            style={[
-                              styles.input,
-                              { zIndex: 10, backgroundColor: colors.surface },
-                            ]}
-                            theme={{
-                              colors: {
-                                onSurfaceVariant: colors.text,
-                                outline: colors.border,
-                              },
-                            }}
-                            outlineColor={colors.border}
-                            activeOutlineColor={colors.primary}
-                            selectionColor={colors.primary}
-                            textColor={colors.text}
-                            placeholderTextColor={colors.textSecondary}
-                          />
-                        </Card.Content>
-                      </Card>
-                    ))}
-                  </Card.Content>
-                </Card>
-              ))}
-            </View>
-          </ScrollView>
+                      <AutoSuggestInput
+                        dismissSignal={dismissSignal}
+                        multiline
+                        submitBehavior="newline"
+                        blurOnSubmit={false}
+                        textAlignVertical="top"
+                        label="To Location *"
+                        value={location.to}
+                        onChangeText={text =>
+                          handleLocationChange(
+                            tripIndex,
+                            locationIndex,
+                            'to',
+                            text,
+                          )
+                        }
+                        onSuggestionSelect={suggestion =>
+                          handleLocationSuggestion(
+                            tripIndex,
+                            locationIndex,
+                            'to',
+                            suggestion,
+                          )
+                        }
+                        onBlur={value =>
+                          handleLocationBlur(
+                            tripIndex,
+                            locationIndex,
+                            'to',
+                            value,
+                          )
+                        }
+                        getSuggestions={getCustomerSuggestions}
+                        placeholder="Enter to location"
+                        autoCapitalize="characters"
+                        style={[
+                          styles.input,
+                          { zIndex: 10, backgroundColor: colors.surface },
+                        ]}
+                        theme={{
+                          colors: {
+                            onSurfaceVariant: colors.text,
+                            outline: colors.border,
+                          },
+                        }}
+                        outlineColor={colors.border}
+                        activeOutlineColor={colors.primary}
+                        selectionColor={colors.primary}
+                        textColor={colors.text}
+                        placeholderTextColor={colors.textSecondary}
+                      />
+                    </Card.Content>
+                  </Card>
+                ))}
+              </Card.Content>
+            </Card>
+          </View>
 
           <View
             style={[
@@ -963,13 +1100,11 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  tripsContainer: {
-    flexDirection: 'row',
-    padding: 4,
-    gap: 8,
-  },
+  formContent: { padding: 8, paddingBottom: 24 },
+  tabBar: { paddingHorizontal: 8, paddingTop: 8, gap: 8 },
+  tab: { borderRadius: 8 },
+  pageControls: { flexDirection: 'row', justifyContent: 'space-between' },
   tripCard: {
-    width: Dimensions.get('window').width - 8,
     elevation: 3,
     shadowColor: '#334155',
     shadowOffset: { width: 0, height: 1 },
@@ -987,7 +1122,7 @@ const styles = StyleSheet.create({
     shadowRadius: 3,
   },
   input: {
-    marginVertical: 15,
+    marginVertical: 8,
     position: 'relative',
     zIndex: 10,
   },

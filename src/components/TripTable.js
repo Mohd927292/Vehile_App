@@ -173,14 +173,17 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
     selectedRecords.current.clear();
     setSelected(new Set());
   };
-  const toggle = id => {
-    if (selectedRecords.current.has(id)) selectedRecords.current.delete(id);
-    else {
-      const row = rows.find(item => item.id === id);
-      if (row) selectedRecords.current.set(id, row);
-    }
-    setSelected(new Set(selectedRecords.current.keys()));
-  };
+  const toggle = useCallback(
+    id => {
+      if (selectedRecords.current.has(id)) selectedRecords.current.delete(id);
+      else {
+        const row = rows.find(item => item.id === id);
+        if (row) selectedRecords.current.set(id, row);
+      }
+      setSelected(new Set(selectedRecords.current.keys()));
+    },
+    [rows],
+  );
   const exportFile = async format => {
     if (exportBusy.current || loading || search !== queryText) return;
     exportBusy.current = true;
@@ -208,25 +211,28 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
       setBusy(false);
     }
   };
-  const remove = row =>
-    Alert.alert(
-      'Archive vehicle trip',
-      'This archives the vehicle trip and all its pairs. You can restore it from Archive.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Archive',
-          onPress: async () => {
-            try {
-              await tripService.deleteTrip(row.tripId);
-              await reload();
-            } catch (failure) {
-              Alert.alert('Archive failed', failure.message);
-            }
+  const remove = useCallback(
+    row =>
+      Alert.alert(
+        'Archive vehicle trip',
+        'This archives the vehicle trip and all its pairs. You can restore it from Archive.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Archive',
+            onPress: async () => {
+              try {
+                await tripService.deleteTrip(row.tripId);
+                await reload();
+              } catch (failure) {
+                Alert.alert('Archive failed', failure.message);
+              }
+            },
           },
-        },
-      ],
-    );
+        ],
+      ),
+    [reload],
+  );
   const archiveSelected = () => {
     const tripIds = [
       ...new Set([...selectedRecords.current.values()].map(row => row.tripId)),
@@ -299,72 +305,29 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
     [rows],
   );
   const totalWidth = widths.reduce((a, b) => a + b, 0);
-  const renderRow = ({ item, index }) => (
-    <TouchableOpacity
-      accessibilityRole="checkbox"
-      accessibilityState={{ checked: selected.has(item.id) }}
-      onLongPress={() => toggle(item.id)}
-      onPress={() => selected.size && toggle(item.id)}
-      style={[
-        styles.row,
-        {
-          backgroundColor: selected.has(item.id)
-            ? '#dcecff'
-            : index % 2
-            ? colors.background
-            : colors.surface,
-          borderColor: colors.border,
-        },
-      ]}
-    >
-      {[
-        selected.has(item.id) ? '✓' : pageNumber * 40 + index + 1,
-        item.date,
-        item.vehicleNo,
-        item.driverName,
-        item.from,
-        item.to,
-        reportAmount(item),
-      ].map((text, column) => (
-        <Text
-          key={column}
-          style={[
-            styles.cell,
-            {
-              width: widths[column],
-              color: /\bNO LOAD\b/i.test(item.to || '')
-                ? '#c2410c'
-                : colors.text,
-            },
-          ]}
-        >
-          {text}
-        </Text>
-      ))}
-      <View style={{ width: 100, flexDirection: 'row' }}>
-        {!readOnly && (
-          <>
-            <TouchableOpacity
-              accessibilityLabel="Edit vehicle trip"
-              onPress={() =>
-                navigation.navigate('EditTrip', { tripId: item.tripId })
-              }
-              style={styles.action}
-            >
-              <Icon name="pencil-outline" size={22} color={colors.primary} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              accessibilityLabel="Archive vehicle trip"
-              onPress={() => remove(item)}
-              style={styles.action}
-            >
-              <Icon name="archive-outline" size={22} color={colors.primary} />
-            </TouchableOpacity>
-          </>
-        )}
-      </View>
-    </TouchableOpacity>
+  const edit = useCallback(
+    tripId => navigation.navigate('EditTrip', { tripId }),
+    [navigation],
   );
+  const renderRow = useCallback(
+    ({ item, index }) => (
+      <TripTableRow
+        item={item}
+        index={index}
+        checked={selected.has(item.id)}
+        selectionMode={selected.size > 0}
+        pageNumber={pageNumber}
+        widths={widths}
+        colors={colors}
+        readOnly={readOnly}
+        toggle={toggle}
+        edit={edit}
+        remove={remove}
+      />
+    ),
+    [selected, pageNumber, widths, colors, readOnly, toggle, edit, remove],
+  );
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <View style={[styles.header, { backgroundColor: colors.primary }]}>
@@ -497,13 +460,15 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
         One From → To pair per row · Hold a row to select · Search matches word
         beginnings
       </Text>
-      {busy && (
-        <Text style={{ padding: 8, color: colors.primary }}>
-          {exportBusy.current
-            ? `Preparing ${exportCount} entries…`
-            : 'Loading…'}
-        </Text>
-      )}
+      <View style={{ height: 30, justifyContent: 'center' }}>
+        {busy && (
+          <Text style={{ paddingHorizontal: 12, color: colors.primary }}>
+            {exportBusy.current
+              ? `Preparing ${exportCount} entries…`
+              : 'Loading…'}
+          </Text>
+        )}
+      </View>
       {!!error && (
         <TouchableOpacity onPress={reload}>
           <Text style={{ color: '#b42318', padding: 12 }}>{error} · Retry</Text>
@@ -512,7 +477,13 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
       {loading ? (
         <ActivityIndicator style={{ flex: 1 }} color={colors.primary} />
       ) : (
-        <ScrollView horizontal style={{ flex: 1 }}>
+        <ScrollView
+          horizontal
+          directionalLockEnabled
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          style={{ flex: 1 }}
+        >
           <View style={{ width: totalWidth, flex: 1 }}>
             <View
               style={[
@@ -548,6 +519,9 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
             <FlatList
               ref={tableList}
               data={rows}
+              keyboardDismissMode="on-drag"
+              keyboardShouldPersistTaps="handled"
+              extraData={selected}
               renderItem={renderRow}
               keyExtractor={item => item.id}
               onRefresh={reload}
@@ -696,6 +670,85 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
     </View>
   );
 }
+const TripTableRow = React.memo(function TripTableRow({
+  item,
+  index,
+  checked,
+  selectionMode,
+  pageNumber,
+  widths,
+  colors,
+  readOnly,
+  toggle,
+  edit,
+  remove,
+}) {
+  return (
+    <TouchableOpacity
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: checked }}
+      onLongPress={() => toggle(item.id)}
+      onPress={() => selectionMode && toggle(item.id)}
+      style={[
+        styles.row,
+        {
+          backgroundColor: checked
+            ? '#dcecff'
+            : index % 2
+            ? colors.background
+            : colors.surface,
+          borderColor: colors.border,
+        },
+      ]}
+    >
+      {[
+        checked ? '✓' : pageNumber * 40 + index + 1,
+        item.date,
+        item.vehicleNo,
+        item.driverName,
+        item.from,
+        item.to,
+        reportAmount(item),
+      ].map((text, column) => (
+        <Text
+          key={column}
+          style={[
+            styles.cell,
+            {
+              width: widths[column],
+              color: /\bNO LOAD\b/i.test(item.to || '')
+                ? '#c2410c'
+                : colors.text,
+            },
+          ]}
+        >
+          {text}
+        </Text>
+      ))}
+      <View style={{ width: 100, flexDirection: 'row' }}>
+        {!readOnly && (
+          <>
+            <TouchableOpacity
+              accessibilityLabel="Edit vehicle trip"
+              onPress={() => edit(item.tripId)}
+              style={styles.action}
+            >
+              <Icon name="pencil-outline" size={22} color={colors.primary} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityLabel="Archive vehicle trip"
+              onPress={() => remove(item)}
+              style={styles.action}
+            >
+              <Icon name="archive-outline" size={22} color={colors.primary} />
+            </TouchableOpacity>
+          </>
+        )}
+      </View>
+    </TouchableOpacity>
+  );
+});
+
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', gap: 10, padding: 16, paddingTop: 50 },
   title: { fontSize: 24, color: 'white', fontWeight: '700' },

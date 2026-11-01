@@ -1,113 +1,76 @@
-import { workspaceCollection } from './workspace';
-import { query, orderBy, startAt, endAt, limit, getDocs } from '@react-native-firebase/firestore';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getAuth } from '@react-native-firebase/auth';
+import { workspaceCollection, getWorkspaceId } from './workspace';
+import {
+  query,
+  orderBy,
+  startAt,
+  endAt,
+  limit,
+  getDocsFromServer,
+} from '@react-native-firebase/firestore';
+import { referenceCache } from './referenceCache';
 
-// Get Firestore instance
+referenceCache.configureStorage(AsyncStorage);
 
-// Fetch vehicle suggestions from Firestore
-export const getVehicleSuggestions = async searchText => {
-  if (!searchText.trim()) return [];
-
-  try {
-    const searchUpper = searchText.toUpperCase();
-    const vehiclesRef = workspaceCollection('vehicles');
-    const q = query(
-      vehiclesRef,
-      orderBy('vehicleNo'),
-      startAt(searchUpper),
-      endAt(searchUpper + '\uf8ff'),
-      limit(10)
+const suggestionLookup = async (
+  collection,
+  field,
+  display,
+  text,
+  uppercase = false,
+) => {
+  const value = String(text || '').trim();
+  if (!value) return [];
+  const actor = getAuth().currentUser?.uid;
+  if (!actor) throw new Error('Sign in before looking up suggestions.');
+  const owner = getWorkspaceId();
+  const scope = `${actor}:${owner}`;
+  const search = uppercase ? value.toUpperCase() : value.toLowerCase();
+  // Reuse the short-prefix result for successive keystrokes when it is complete.
+  // Large catalogs still use indexed queries, never an unbounded collection scan.
+  const fetchPrefix = prefix =>
+    referenceCache.read(
+      scope,
+      `${collection}:${prefix}`,
+      async () => {
+        const snapshot = await getDocsFromServer(
+          query(
+            workspaceCollection(collection, owner),
+            orderBy(field),
+            startAt(prefix),
+            endAt(prefix + '\uf8ff'),
+            limit(50),
+          ),
+        );
+        return snapshot.docs.map(doc => ({
+          id: doc.id,
+          label: String(doc.data()[display] || ''),
+          key: String(doc.data()[field] || ''),
+        }));
+      },
+      { persist: true },
     );
-    const snapshot = await getDocs(q);
-
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      vehicleNo: doc.data().vehicleNo,
+  const prefix = search.slice(0, 2);
+  let rows = await fetchPrefix(prefix);
+  if (rows.length === 50 && search !== prefix) rows = await fetchPrefix(search);
+  return rows
+    .filter(row => row.key.startsWith(search))
+    .map(row => ({
+      id: row.id,
+      label: row.label,
+      name: row.label,
+      value: row.id,
+      ...(collection === 'vehicles' ? { vehicleNo: row.label } : {}),
+      ...(collection === 'drivers' ? { driverName: row.label } : {}),
     }));
-  } catch (error) {
-    console.error('Error fetching vehicle suggestions:', error);
-    return [];
-  }
 };
 
-// Fetch driver suggestions from Firestore
-export const getDriverSuggestions = async searchText => {
-  if (!searchText.trim()) return [];
-
-  try {
-    const searchLower = searchText.toLowerCase();
-    const driverRef = workspaceCollection('drivers');
-    const q = query(
-      driverRef,
-      orderBy('driverName'),
-      startAt(searchLower),
-      endAt(searchLower + '\uf8ff'),
-      limit(10)
-    );
-
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      driverName: doc.data().driverName,
-      label: doc.data().driverName,
-    }));
-  } catch (error) {
-    console.error('Error fetching driver suggestions:', error);
-    return [];
-  }
-}
-
-// Fetch from location suggestions from Firestore (using fromcustomers collection)
-export const getFromLocationSuggestions = async searchText => {
-  if (!searchText.trim()) return [];
-
-  try {
-    const searchLower = searchText.toLowerCase();
-    const fromcustomersRef = workspaceCollection('fromcustomers');
-    const q = query(
-      fromcustomersRef,
-      orderBy('fromlower'),
-      startAt(searchLower),
-      endAt(searchLower + '\uf8ff'),
-      limit(10)
-    );
-    const snapshot = await getDocs(q);
-
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      name: doc.data().from,
-      label: doc.data().from,
-      value: doc.id,
-    }));
-  } catch (error) {
-    console.error('Error fetching from location suggestions:', error);
-    return [];
-  }
-};
-
-// Fetch customer suggestions from Firestore (using parties collection)
-export const getCustomerSuggestions = async searchText => {
-  if (!searchText.trim()) return [];
-
-  try {
-    const searchLower = searchText.toLowerCase();
-    const customersRef = workspaceCollection('customers');
-    const q = query(
-      customersRef,
-      orderBy('msnamelower'),
-      startAt(searchLower),
-      endAt(searchLower + '\uf8ff'),
-      limit(10)
-    );
-    const snapshot = await getDocs(q);
-
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      name: doc.data().msName,
-      label: doc.data().msName,
-      value: doc.id,
-    }));
-  } catch (error) {
-    console.error('Error fetching customer suggestions:', error);
-    return [];
-  }
-};
+export const getVehicleSuggestions = text =>
+  suggestionLookup('vehicles', 'vehicleNo', 'vehicleNo', text, true);
+export const getDriverSuggestions = text =>
+  suggestionLookup('drivers', 'driverName', 'driverName', text);
+export const getFromLocationSuggestions = text =>
+  suggestionLookup('fromcustomers', 'fromlower', 'from', text);
+export const getCustomerSuggestions = text =>
+  suggestionLookup('customers', 'msnamelower', 'msName', text);

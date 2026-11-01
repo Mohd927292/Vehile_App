@@ -12,3 +12,6 @@
 # PDFBox's optional JPEG 2000 decoder is not used by our generated text reports.
 # https://github.com/TomRoush/PdfBox-Android#optional-dependencies
 -dontwarn com.gemalto.jp2.JP2Decoder
+
+# The screen restoration factory identifies its own fragments by package name.
+-keepnames class com.swmansion.rnscreens.** extends androidx.fragment.app.Fragment

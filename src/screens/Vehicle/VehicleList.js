@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -21,45 +21,83 @@ const VehicleList = () => {
   const [vehicles, setVehicles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const request = useRef(0);
+  const loaded = useRef(false);
 
-  const loadVehicles = useCallback(async () => {
+  const loadVehicles = useCallback(async (forceRefresh = false) => {
+    const id = ++request.current;
     try {
       setLoading(true);
-      const summaries = await vehicleTripService.getVehicleSummaries();
-      setVehicles(summaries.map(item => ({
-        ...item,
-        createdAt: parseTripDate(item.lastTripAt),
-      })));
+      const summaries = await vehicleTripService.getVehicleSummaries({
+        forceRefresh,
+      });
+      if (id !== request.current) return;
+      loaded.current = true;
+      setVehicles(
+        summaries.map(item => ({
+          ...item,
+          createdAt: parseTripDate(item.lastTripAt),
+        })),
+      );
     } catch (error) {
       console.error('Error loading vehicles:', error);
+      if (id !== request.current) return;
       Alert.alert('Error', 'Failed to load vehicles. Please try again.');
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
   }, []);
 
-  useFocusEffect(useCallback(() => { loadVehicles(); }, [loadVehicles]));
-
-  const filteredVehicles = vehicles.filter(vehicle =>
-    vehicle.vehicleNo.toLowerCase().includes(searchQuery.toLowerCase())
+  useFocusEffect(
+    useCallback(() => {
+      loadVehicles();
+      return () => {
+        request.current++;
+      };
+    }, [loadVehicles]),
   );
 
+  const filteredVehicles = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return vehicles.filter(vehicle =>
+      String(vehicle.vehicleNo || '')
+        .toLowerCase()
+        .includes(query),
+    );
+  }, [vehicles, searchQuery]);
+
   const renderVehicle = ({ item }) => (
-    <TouchableOpacity 
+    <TouchableOpacity
       style={[styles.vehicleCard, { backgroundColor: colors.surface }]}
-      onPress={() => navigation.navigate('VehicleDetails', { vehicleNo: item.vehicleNo })}
+      onPress={() =>
+        navigation.navigate('VehicleDetails', { vehicleNo: item.vehicleNo })
+      }
     >
       <View style={styles.vehicleHeader}>
-        <Text style={[styles.vehicleNumber, { color: colors.text }]}>{item.vehicleNo || 'N/A'}</Text>
+        <Text style={[styles.vehicleNumber, { color: colors.text }]}>
+          {item.vehicleNo || 'N/A'}
+        </Text>
       </View>
-      
-      <Text style={[styles.vehicleInfo, { color: colors.textSecondary }]}>Trip Count: {item.loadCount}</Text>
-      <TouchableOpacity accessibilityLabel={`Browse months for ${item.vehicleNo}`} onPress={() => navigation.navigate('PartyMonths', { vehicleNo: item.vehicleNo })} style={{ paddingVertical: 12 }}><Text style={{ color: colors.primary }}>Browse by month</Text></TouchableOpacity>
-      <Text style={[styles.vehicleInfo, { color: colors.textSecondary }]}>Last Trip: {item.createdAt ? item.createdAt.toLocaleString() : 'N/A'}</Text>
+
+      <Text style={[styles.vehicleInfo, { color: colors.textSecondary }]}>
+        Trip Count: {item.loadCount}
+      </Text>
+      <TouchableOpacity
+        accessibilityLabel={`Browse months for ${item.vehicleNo}`}
+        onPress={() =>
+          navigation.navigate('PartyMonths', { vehicleNo: item.vehicleNo })
+        }
+        style={{ paddingVertical: 12 }}
+      >
+        <Text style={{ color: colors.primary }}>Browse by month</Text>
+      </TouchableOpacity>
+      <Text style={[styles.vehicleInfo, { color: colors.textSecondary }]}>
+        Last Trip: {item.createdAt ? item.createdAt.toLocaleString() : 'N/A'}
+      </Text>
     </TouchableOpacity>
   );
 
-  if (loading) {
+  if (loading && !loaded.current) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={colors.primary} />
@@ -71,7 +109,7 @@ const VehicleList = () => {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Header */}
       <View style={[styles.header, { backgroundColor: colors.primary }]}>
-        <TouchableOpacity 
+        <TouchableOpacity
           onPress={() => navigation.goBack()}
           style={styles.backButtonContainer}
         >
@@ -82,15 +120,29 @@ const VehicleList = () => {
             <Icon name="car" size={24} color="#fff" style={styles.headerIcon} />
             <Text style={styles.headerTitle}>Vehicles</Text>
           </View>
-          <Text style={styles.headerSubtitle}>{vehicles.length} vehicle{vehicles.length !== 1 ? 's' : ''} registered</Text>
+          <Text style={styles.headerSubtitle}>
+            {vehicles.length} vehicle{vehicles.length !== 1 ? 's' : ''}{' '}
+            registered
+          </Text>
         </View>
         <View style={styles.headerRight} />
       </View>
 
-      <TouchableOpacity onPress={() => navigation.navigate('TripList')} style={{ padding: 16 }} accessibilityRole="button"><Text style={{ color: colors.primary, fontWeight: '700' }}>All vehicles — complete table</Text></TouchableOpacity>
+      <TouchableOpacity
+        onPress={() => navigation.navigate('TripList')}
+        style={{ padding: 16 }}
+        accessibilityRole="button"
+      >
+        <Text style={{ color: colors.primary, fontWeight: '700' }}>
+          All vehicles — complete table
+        </Text>
+      </TouchableOpacity>
       <View style={styles.searchContainer}>
         <TextInput
-          style={[styles.searchInput, { backgroundColor: colors.surface, color: colors.text }]}
+          style={[
+            styles.searchInput,
+            { backgroundColor: colors.surface, color: colors.text },
+          ]}
           placeholder="Search vehicles..."
           placeholderTextColor={colors.textSecondary}
           value={searchQuery}
@@ -100,7 +152,9 @@ const VehicleList = () => {
 
       {filteredVehicles.length === 0 ? (
         <View style={styles.emptyContainer}>
-          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>No vehicles found</Text>
+          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+            No vehicles found
+          </Text>
         </View>
       ) : (
         <FlatList
@@ -109,7 +163,11 @@ const VehicleList = () => {
           keyExtractor={item => item.vehicleNo}
           contentContainerStyle={styles.listContent}
           refreshing={loading}
-          onRefresh={loadVehicles}
+          onRefresh={() => loadVehicles(true)}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          initialNumToRender={10}
+          windowSize={5}
         />
       )}
     </View>
