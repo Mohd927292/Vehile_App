@@ -2,7 +2,7 @@ import RNFS from 'react-native-fs';
 import Share from 'react-native-share';
 import { generatePDF } from 'react-native-html-to-pdf';
 import { writeWrappedWorkbook } from '../utils/spreadsheetWorkbook';
-import { excelRows, reportHtml } from '../utils/tripReport';
+import { excelLayout, excelRows, reportHtml } from '../utils/tripReport';
 
 export async function exportTripReport(rows, title, format) {
   if (!rows.length) throw new Error('No matching entries to export.');
@@ -31,31 +31,9 @@ export async function exportTripReport(rows, title, format) {
     const XLSX = require('xlsx');
     const data = excelRows(rows);
     const sheet = XLSX.utils.json_to_sheet(data);
-    sheet['!cols'] = Object.keys(data[0]).map(key => ({
-      wch: Math.max(
-        12,
-        key.length + 2,
-        ...data.map(
-          row =>
-            Math.max(
-              ...String(row[key])
-                .split('\n')
-                .map(line => line.length),
-            ) + 2,
-        ),
-      ),
-    }));
-    sheet['!rows'] = [
-      { hpt: 24 },
-      ...data.map(row => ({
-        hpt: Math.max(
-          24,
-          ...Object.values(row).map(
-            value => String(value).split('\n').length * 15,
-          ),
-        ),
-      })),
-    ];
+    const layout = excelLayout(data);
+    sheet['!cols'] = layout.columns;
+    sheet['!rows'] = layout.rows;
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, sheet, 'Trip records');
     filePath = `${RNFS.CachesDirectoryPath}/${filename}.xlsx`;

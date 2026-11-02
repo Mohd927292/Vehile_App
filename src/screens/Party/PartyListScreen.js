@@ -1,12 +1,12 @@
 import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
+  StatusBar,
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
   FlatList,
   ActivityIndicator,
-  Alert,
   TextInput,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -14,6 +14,7 @@ import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { vehicleTripService } from '../../config/firebase';
 import { useTheme } from '../../hooks/useTheme';
 import { parseTripDate } from '../../utils/tripData';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const PartyListScreen = () => {
   const navigation = useNavigation();
@@ -22,12 +23,15 @@ const PartyListScreen = () => {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const request = useRef(0);
+  const insets = useSafeAreaInsets();
+  const [error, setError] = useState('');
   const loaded = useRef(false);
 
   const loadParties = useCallback(async (forceRefresh = false) => {
     const id = ++request.current;
     try {
       setLoading(true);
+      setError('');
 
       const summaries = await vehicleTripService.getPartySummaries({
         forceRefresh,
@@ -43,7 +47,7 @@ const PartyListScreen = () => {
     } catch (error) {
       console.error('Error loading parties:', error);
       if (id !== request.current) return;
-      Alert.alert('Error', 'Failed to load parties. Please try again.');
+      setError('Unable to refresh parties. Check your connection and retry.');
     } finally {
       if (id === request.current) setLoading(false);
     }
@@ -70,6 +74,8 @@ const PartyListScreen = () => {
   const renderParty = ({ item }) => (
     <TouchableOpacity
       style={[styles.partyCard, { backgroundColor: colors.surface }]}
+      accessibilityRole="button"
+      accessibilityLabel={`Open party ${item.to}`}
       onPress={() =>
         navigation.navigate('PartyDetails', { partyId: item.id, to: item.to })
       }
@@ -83,33 +89,30 @@ const PartyListScreen = () => {
         Load: {item.loadCount}
       </Text>
       <TouchableOpacity
+        accessibilityRole="button"
         accessibilityLabel={`Browse months for ${item.to}`}
         onPress={() =>
-          navigation.navigate('PartyMonths', { partyId: item.id, to: item.to })
+          navigation.navigate('PartyMonths', { partyId: item.id, to: item.to, initialSummary: { to: item.to, loadCount: item.loadCount, monthCounts: item.monthCounts || {} } })
         }
         style={{ paddingVertical: 12 }}
       >
         <Text style={{ color: colors.primary }}>Browse by month</Text>
       </TouchableOpacity>
       <Text style={[styles.partyInfo, { color: colors.textSecondary }]}>
-        Last Trip: {item.createdAt ? item.createdAt.toLocaleString() : 'N/A'}
+        Last Trip: {item.createdAt ? item.createdAt.toLocaleDateString() : 'Not recorded'}
       </Text>
     </TouchableOpacity>
   );
 
-  if (loading && !loaded.current) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
-    );
-  }
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <View style={[styles.header, { backgroundColor: colors.primary }]}>
+      <StatusBar barStyle="light-content" />
+      <View style={[styles.header, { backgroundColor: colors.primary, paddingTop: insets.top + 12 }]}>
         <TouchableOpacity
           onPress={() => navigation.goBack()}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
           style={styles.backButtonContainer}
         >
           <Icon name="chevron-left" size={28} color="#fff" />
@@ -152,27 +155,25 @@ const PartyListScreen = () => {
           placeholderTextColor={colors.textSecondary}
           value={searchQuery}
           onChangeText={setSearchQuery}
+          accessibilityLabel="Search parties"
         />
       </View>
 
-      {filteredParties.length === 0 ? (
-        <View style={styles.emptyContainer}>
-          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-            No parties found
-          </Text>
-        </View>
-      ) : (
+      {!!error && <TouchableOpacity accessibilityRole="button" onPress={() => loadParties(true)} style={{ padding: 16 }}><Text style={{ color: colors.danger }}>{error}</Text></TouchableOpacity>}
+      {loading && !loaded.current ? <View style={styles.loadingContainer}><ActivityIndicator size="large" color={colors.primary} /></View> : (
         <FlatList
           data={filteredParties}
           renderItem={renderParty}
           keyExtractor={item => item.id}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, { flexGrow: 1, paddingBottom: insets.bottom + 20 }]}
           refreshing={loading}
           onRefresh={() => loadParties(true)}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           initialNumToRender={10}
           windowSize={5}
+          maxToRenderPerBatch={8}
+          ListEmptyComponent={<View style={styles.emptyContainer}><Text style={[styles.emptyText, { color: colors.textSecondary }]}>No parties found</Text></View>}
         />
       )}
     </View>

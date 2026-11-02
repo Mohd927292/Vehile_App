@@ -1,6 +1,7 @@
 import { workspaceCollection, getWorkspaceId } from '../../services/workspace';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
+  StatusBar,
   View,
   StyleSheet,
   Alert,
@@ -621,6 +622,7 @@ const TripEntryScreen = () => {
   if (!hydrated) return null; // 👈 Wait for hydration before showing anything
   return (
     <PaperProvider theme={paperTheme}>
+      <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}

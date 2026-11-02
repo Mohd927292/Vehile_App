@@ -19,6 +19,8 @@ import { tripService } from '../../config/firebase';
 import { parseTripDate } from '../../utils/tripData';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useTheme } from '../../hooks/useTheme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 
 const formatTripDate = date =>
   `${String(date.getDate()).padStart(2, '0')}-${String(
@@ -29,8 +31,12 @@ const EditTrip = () => {
   const { colors } = useTheme();
   const navigation = useNavigation();
   const route = useRoute();
+  const insets = useSafeAreaInsets();
   const tripId = route.params?.tripId;
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const request = useRef(0);
+  const nextLocationId = useRef(0);
   const [saving, setSaving] = useState(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const savingRef = useRef(false);
@@ -43,12 +49,15 @@ const EditTrip = () => {
   });
 
   const fetchTripData = useCallback(async () => {
+    const id = ++request.current;
+    setLoading(true);
+    setLoadError('');
     try {
       if (!tripId) throw new Error('Trip ID is missing');
       const tripDoc = await getDoc(
         doc(workspaceCollection('tripEntries'), tripId),
       );
-
+      if (id !== request.current) return;
       if (tripDoc.exists()) {
         const data = tripDoc.data();
         setTripData({
@@ -56,29 +65,30 @@ const EditTrip = () => {
           vehicleNo: data.vehicleNo || '',
           driverName: data.driverName || '',
           amount: data.amount != null ? data.amount.toString() : '',
-          locations: data.locations || [],
+          locations: (data.locations || []).map(location => ({
+            ...location,
+            localId: ++nextLocationId.current,
+          })),
         });
       } else {
-        Alert.alert(
-          'Trip unavailable',
-          'This trip was deleted. Refresh the list.',
-          [{ text: 'OK', onPress: () => navigation.goBack() }],
-        );
+        setLoadError('This trip is no longer available. Go back and refresh the table.');
       }
     } catch (error) {
       console.error('Error fetching trip:', error);
-      Alert.alert('Error', 'Failed to load trip data');
+      if (id === request.current) setLoadError('Unable to load this trip. Check your connection and try again.');
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
-  }, [tripId, navigation]);
+  }, [tripId]);
 
   useEffect(() => {
+    const pendingRequest = request;
     fetchTripData();
+    return () => { pendingRequest.current++; };
   }, [fetchTripData]);
 
   const updateTrip = async () => {
-    if (savingRef.current) return;
+    if (savingRef.current || loading || loadError) return;
     try {
       const date = parseTripDate(tripData.date);
       const vehicleNo = tripData.vehicleNo.trim().toUpperCase();
@@ -112,12 +122,10 @@ const EditTrip = () => {
         locations,
       });
 
-      Alert.alert('Success', 'Trip updated successfully', [
-        { text: 'OK', onPress: () => navigation.goBack() },
-      ]);
+      if (navigation.isFocused()) navigation.goBack();
     } catch (error) {
       console.error('Error updating trip:', error);
-      Alert.alert('Error', 'Failed to update trip');
+      if (navigation.isFocused()) Alert.alert('Unable to save trip', error.message || 'Please try again.');
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -131,7 +139,7 @@ const EditTrip = () => {
   };
 
   const addLocation = () => {
-    const newLocations = [...tripData.locations, { from: '', to: '' }];
+    const newLocations = [...tripData.locations, { from: '', to: '', localId: ++nextLocationId.current }];
     setTripData({ ...tripData, locations: newLocations });
   };
 
@@ -140,18 +148,26 @@ const EditTrip = () => {
     setTripData({ ...tripData, locations: newLocations });
   };
 
-  if (loading) {
+  if (loading || loadError) {
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
         <StatusBar barStyle="light-content" backgroundColor={colors.primary} />
-        <View style={[styles.header, { backgroundColor: colors.primary }]}>
-          <Text style={styles.headerTitle}>Loading...</Text>
+        <View style={[styles.header, { backgroundColor: colors.primary, paddingTop: insets.top + 12 }]}>
+          <TouchableOpacity onPress={() => navigation.goBack()} accessibilityRole="button" accessibilityLabel="Back" style={styles.backButton}>
+            <Icon name="chevron-left" size={28} color="#fff" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Edit Trip</Text>
         </View>
-        <ActivityIndicator
+        {loading ? <ActivityIndicator
           size="large"
           color={colors.primary}
           style={{ marginTop: 40 }}
-        />
+        /> : <View style={{ padding: 24, gap: 16 }}>
+          <Text style={{ color: colors.text, lineHeight: 24 }}>{loadError}</Text>
+          <TouchableOpacity onPress={fetchTripData} accessibilityRole="button" style={[styles.retryButton, { backgroundColor: colors.primary }]}>
+            <Text style={styles.saveButtonText}>Try again</Text>
+          </TouchableOpacity>
+        </View>}
       </View>
     );
   }
@@ -162,18 +178,23 @@ const EditTrip = () => {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <StatusBar barStyle="light-content" backgroundColor={colors.primary} />
-      <View style={[styles.header, { backgroundColor: colors.primary }]}>
+      <View style={[styles.header, { backgroundColor: colors.primary, paddingTop: insets.top + 12 }]}>
         <TouchableOpacity
           onPress={() => navigation.goBack()}
           style={styles.backButton}
+          disabled={saving}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
         >
-          <Text style={styles.backButtonText}>← Back</Text>
+          <Icon name="chevron-left" size={28} color="#fff" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Edit Trip</Text>
         <TouchableOpacity
           onPress={updateTrip}
           style={[styles.saveButton, { backgroundColor: colors.primary }]}
           disabled={saving}
+          accessibilityRole="button"
+          accessibilityLabel="Save trip"
         >
           <Text style={styles.saveButtonText}>
             {saving ? 'Saving...' : 'Save'}
@@ -184,6 +205,8 @@ const EditTrip = () => {
       <ScrollView
         style={styles.content}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.section}>
@@ -194,6 +217,7 @@ const EditTrip = () => {
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}
             onPress={() => setShowDatePicker(true)}
+            disabled={saving}
             accessibilityRole="button"
             accessibilityLabel="Choose trip date"
           >
@@ -221,6 +245,7 @@ const EditTrip = () => {
         <View style={styles.section}>
           <Text style={[styles.label, { color: colors.text }]}>Vehicle No</Text>
           <TextInput
+            editable={!saving}
             style={[
               styles.input,
               {
@@ -241,6 +266,7 @@ const EditTrip = () => {
             Driver Name
           </Text>
           <TextInput
+            editable={!saving}
             style={[
               styles.input,
               {
@@ -264,6 +290,7 @@ const EditTrip = () => {
         <View style={styles.section}>
           <Text style={[styles.label, { color: colors.text }]}>Amount</Text>
           <TextInput
+            editable={!saving}
             style={[
               styles.input,
               {
@@ -287,6 +314,9 @@ const EditTrip = () => {
             </Text>
             <TouchableOpacity
               onPress={addLocation}
+              disabled={saving}
+              accessibilityRole="button"
+              accessibilityLabel="Add location"
               style={[styles.addButton, { backgroundColor: colors.primary }]}
             >
               <Text style={styles.addButtonText}>+ Add Location</Text>
@@ -296,7 +326,7 @@ const EditTrip = () => {
           {tripData.locations &&
             tripData.locations.map((location, index) => (
               <View
-                key={index}
+                key={location.localId}
                 style={[
                   styles.pairContainer,
                   {
@@ -310,6 +340,8 @@ const EditTrip = () => {
                 </Text>
                 <View style={styles.pairInputs}>
                   <TextInput
+                    editable={!saving}
+                    accessibilityLabel={`From, location ${index + 1}`}
                     style={[
                       styles.input,
                       styles.pairInput,
@@ -328,10 +360,9 @@ const EditTrip = () => {
                     placeholder="From"
                     placeholderTextColor="#888"
                   />
-                  <Text style={[styles.arrow, { color: colors.textSecondary }]}>
-                    →
-                  </Text>
                   <TextInput
+                    editable={!saving}
+                    accessibilityLabel={`To, location ${index + 1}`}
                     style={[
                       styles.input,
                       styles.pairInput,
@@ -353,6 +384,9 @@ const EditTrip = () => {
                   {tripData.locations.length > 1 && (
                     <TouchableOpacity
                       onPress={() => removeLocation(index)}
+                      disabled={saving}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove location ${index + 1}`}
                       style={styles.removeButton}
                     >
                       <Text style={styles.removeButtonText}>×</Text>
@@ -389,6 +423,8 @@ const styles = StyleSheet.create({
   },
   backButton: {
     width: 60,
+    minHeight: 44,
+    justifyContent: 'center',
   },
   backButtonText: {
     color: '#fff',
@@ -400,7 +436,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 4,
+    minHeight: 44,
+    justifyContent: 'center',
   },
+  retryButton: { alignSelf: 'flex-start', padding: 14, borderRadius: 8 },
   saveButtonText: {
     color: '#fff',
     fontSize: 14,
@@ -443,22 +482,18 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   pairInputs: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    gap: 12,
   },
   pairInput: {
-    flex: 1,
-    marginHorizontal: 5,
-  },
-  arrow: {
-    fontSize: 18,
-    marginHorizontal: 10,
+    minHeight: 68,
   },
   addButton: {
     backgroundColor: '#4CAF50',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 4,
+    minHeight: 44,
+    justifyContent: 'center',
   },
   addButtonText: {
     color: '#fff',
@@ -470,7 +505,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 4,
-    marginLeft: 10,
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'flex-end',
   },
   removeButtonText: {
     color: '#fff',

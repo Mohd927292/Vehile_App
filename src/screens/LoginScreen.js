@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView, KeyboardAvoidingView, Platform, StatusBar } from 'react-native';
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword } from '@react-native-firebase/auth';
 import { useTheme } from '../hooks/useTheme';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const authMessage = code => ({
   'auth/invalid-email': 'Enter a valid email address.',
@@ -21,29 +22,35 @@ const LoginScreen = () => {
   const [loading, setLoading] = useState(false);
   const [registering, setRegistering] = useState(false);
   const { colors, isDark } = useTheme();
+  const busy = useRef(false);
+  const passwordInput = useRef(null);
+  const insets = useSafeAreaInsets();
 
   const handleLogin = async () => {
-    if (loading) return;
+    if (busy.current) return;
     if (!email.trim() || !password) {
       Alert.alert('Error', 'Please fill all fields');
       return;
     }
 
+    busy.current = true;
     setLoading(true);
     try {
       const auth = getAuth();
       if (registering) await createUserWithEmailAndPassword(auth, email.trim(), password);
       else await signInWithEmailAndPassword(auth, email.trim(), password);
     } catch (error) {
-      Alert.alert('Sign in failed', authMessage(error.code));
+      Alert.alert(registering ? 'Unable to create account' : 'Sign in failed', authMessage(error.code));
+    } finally {
+      busy.current = false;
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   return (
     <KeyboardAvoidingView style={[styles.container, { backgroundColor: colors.background }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[styles.scrollContent, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
         <View style={styles.content}>
           <View style={[styles.brandIcon, { backgroundColor: colors.primary }]}>
             <Icon name="truck-fast-outline" size={38} color="#fff" />
@@ -57,6 +64,7 @@ const LoginScreen = () => {
 
             <Text style={[styles.label, { color: colors.text }]}>Email address</Text>
             <TextInput
+              editable={!loading}
               style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
               placeholder="name@example.com"
               placeholderTextColor={colors.textSecondary}
@@ -65,18 +73,25 @@ const LoginScreen = () => {
               keyboardType="email-address"
               autoCapitalize="none"
               autoComplete="email"
+              autoCorrect={false}
+              returnKeyType="next"
+              onSubmitEditing={() => passwordInput.current?.focus()}
               accessibilityLabel="Email address"
             />
 
             <Text style={[styles.label, { color: colors.text }]}>Password</Text>
             <TextInput
+              ref={passwordInput}
+              editable={!loading}
               style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
               placeholder="Enter password"
               placeholderTextColor={colors.textSecondary}
               value={password}
               onChangeText={setPassword}
               secureTextEntry
-              autoComplete="password"
+              autoComplete={registering ? 'new-password' : 'current-password'}
+              returnKeyType="done"
+              onSubmitEditing={handleLogin}
               accessibilityLabel="Password"
             />
 

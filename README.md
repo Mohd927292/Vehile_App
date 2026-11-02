@@ -2,6 +2,8 @@
 
 React Native Android app for recording trips, vehicles, party destinations, and customers. See [the project audit](docs/PROJECT_AUDIT.md) for the data model, known problems, verification, and modernization plan.
 
+Current release: **1.4, Android version code 5**. See [release notes](docs/RELEASE_1_4.md), [screen review](docs/SCREEN_REVIEW_1_4.md), [workspace model](docs/WORKSPACES.md), and [Flutter reference comparison](docs/REFERENCE_PARITY.md). Earlier audit and migration notes are historical.
+
 ## Local setup (Windows)
 
 Install Node.js 20+, Android SDK 36, NDK 27.1.12297006, and JDK 17. Use the bundled Android Gradle wrapper. The debug build uses `android/app/google-services.json` for the existing `vehicle2-79fd6` Firebase test project. Use a different Firebase configuration for any separate environment.
@@ -28,9 +30,11 @@ npm run lint -- --quiet
 
 ## Data and release notes
 
-Trips are stored in `tripEntries`. Vehicle, party, driver, and origin collections are derived summaries or autocomplete sources; customer records are in `customers`. New and edited trips include normalized `vehicleKey`, `partyKeys`, stable `partyIds`, and a `partyId` on each route. Party summaries also have `partyKey` and `monthCounts`. All 303 existing trips and 84 party summaries in the connected test project were backed up and migrated on 2026-09-27. Party, vehicle, and All Trips histories read indexed pages of 40; party history is isolated by party ID and can be limited by month. Search covers loaded rows; "Prepare full export" fetches the complete selected history before showing PDF/Excel actions. A different Firestore project needs its own reviewed backup, index deployment, and backfill before this app version is installed.
+Business collections live under `workspaces/{uid}`. Server rules isolate users; approved administrators can select another workspace without impersonating its credentials. Legacy root records remain preserved and read-only in the app. `tripEntries` stores the vehicle trip; `loads` stores one record per From/To pair, linked by `tripId` and exact `partyId`. Transactional edits/archive/restore keep pair rows and reference summaries aligned.
 
-The repeatable test-project data checks are:
+Tables use 40-row server pages with prefix search across the complete matching history, date/month filters and direct vehicle/party views. Recent pages reuse memory; account/workspace/filter-scoped first-page previews persist locally. Saved previews are read-only until confirmed by the server. Amount sorting uses `tripAmount`, matching the displayed shared value. PDF/Excel exports fetch authoritative records and reject changed route identities. Missing amounts omit the PDF field; zero remains visible. Displaying a shared vehicle amount on every pair does not split or reallocate its stored total.
+
+The following are historical migration/review tools. Review the exact target and create a current backup before applying a migration:
 
 ```powershell
 .\scripts\backup-firestore.ps1
@@ -50,6 +54,8 @@ node scripts/check-party-page.cjs $backup
 node scripts/check-trip-pages.cjs $backup
 ```
 
-These scripts target `vehicle2-79fd6` explicitly and require Google Cloud CLI authentication with Firestore data access. Backups contain customer details and are ignored by Git. The repository's `firestore.rules` file is incomplete for the live six-collection data model; deployed rules could not be read with the current account. Do not deploy those rules until access policy and permissions are resolved.
+These scripts target `vehicle2-79fd6` explicitly and require Google Cloud CLI authentication with Firestore data access. Backups contain customer details and are ignored by Git. Current access rules and the eight business collections are documented in `docs/WORKSPACES.md`. A new Firebase project needs its own approved rules, indexes and data preparation.
 
-Release signing requires an ignored `android/keystore.properties` file with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`. Do not commit a release keystore or credentials.
+Release signing reads ignored `android/release-signing.properties`. Keep its passwords and signing key outside Git. Build with `.\android\gradlew.bat -p android assembleQaLive assembleRelease bundleRelease --max-workers=2`. `qaLive` is a separate optimized test package using the dedicated test account; `qa` uses a different local-emulator entry point and must not be built together with production variants.
+
+`scripts/test-live-workspace.cjs` requires the dedicated test credentials, refuses a non-empty starting workspace, and records owned fixtures. Run `node scripts/test-live-workspace.cjs --cleanup` after device QA; it removes only owned paths and verifies baseline collection counts. Credentials, raw backups and generated artifacts stay outside Git.

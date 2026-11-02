@@ -19,8 +19,9 @@ function load(file){file=path.resolve(file);if(cache.has(file))return cache.get(
   if(!fs.existsSync(baselineFile))throw new Error('No owned fixture manifest; refusing cleanup.');
   const baseline=JSON.parse(fs.readFileSync(baselineFile));assert.equal(baseline.uid,credentials.uid);
   const owned=new Set(JSON.parse(fs.readFileSync(path.join(folder,'created-paths.json'))));
+  // Small commits bound index payload as well as document count during cleanup.
   let batch=dbSDK.writeBatch(db),n=0,total=0;
-  for(const c of collections)for(const d of snapshots[c]){const p=`${root}/${c}/${d.id}`;if(owned.has(p)&&!baseline.collections[c].some(old=>old.id===d.id)){batch.delete(dbSDK.doc(db,p));n++;total++;if(n===400){await batch.commit();batch=dbSDK.writeBatch(db);n=0;}}}
+  for(const c of collections)for(const d of snapshots[c]){const p=`${root}/${c}/${d.id}`;if(owned.has(p)&&!baseline.collections[c].some(old=>old.id===d.id)){batch.delete(dbSDK.doc(db,p));n++;total++;if(n===20){await batch.commit();batch=dbSDK.writeBatch(db);n=0;}}}
   if(n)await batch.commit();
   for(const c of collections){const after=await dbSDK.getDocsFromServer(dbSDK.collection(db,root,c));assert.equal(after.size,baseline.collections[c].length);}
   fs.writeFileSync(path.join(folder,'cleanup.json'),JSON.stringify({uid:credentials.uid,deleted:total,verified:true,time:new Date().toISOString()},null,2));console.log('PASS: dedicated live test records removed; baseline counts restored.');return;

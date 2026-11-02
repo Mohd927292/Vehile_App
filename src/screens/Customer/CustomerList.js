@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -15,11 +15,16 @@ import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { customerService } from '../../config/firebase';
 import { useTheme } from '../../hooks/useTheme';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 
 const CustomerList = () => {
   const { colors, isDark } = useTheme();
   const { readOnly } = useWorkspace();
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const request = useRef(0);
+  const loaded = useRef(false);
   const [customers, setCustomers] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -28,20 +33,26 @@ const CustomerList = () => {
   const [selectedCustomer, setSelectedCustomer] = useState(null);
 
   const loadCustomers = useCallback(async () => {
+    const id = ++request.current;
     try {
       setLoading(true);
       setError('');
       const customerData = await customerService.getCustomers();
+      if (id !== request.current) return;
+      loaded.current = true;
       setCustomers(customerData);
     } catch (error) {
       console.error('Error loading customers:', error);
-      setError(error.message || 'Unable to load customers.');
+      if (id === request.current) setError(error.message || 'Unable to load customers.');
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
   }, []);
 
-  useFocusEffect(useCallback(() => { loadCustomers(); }, [loadCustomers]));
+  useFocusEffect(useCallback(() => {
+    loadCustomers();
+    return () => { request.current++; };
+  }, [loadCustomers]));
 
   const filteredCustomers = useMemo(() => {
     const queryText = searchQuery.trim().toLowerCase();
@@ -76,6 +87,8 @@ const CustomerList = () => {
     <TouchableOpacity 
       style={[styles.customerCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
       activeOpacity={0.7}
+      accessibilityRole={readOnly ? undefined : 'button'}
+      accessibilityLabel={readOnly ? undefined : `Edit ${item.msName}`}
       onPress={() => openMenu(item)}
     >
       <View style={styles.customerHeader}>
@@ -84,16 +97,14 @@ const CustomerList = () => {
         </View>
         <View style={styles.customerInfo}>
           <Text style={[styles.customerName, { color: colors.text }]} numberOfLines={1}>{item.msName}</Text>
-          <Text style={[styles.customerPhone, { color: colors.textSecondary }]}>{item.phoneNo}</Text>
+          {!!item.phoneNo && <Text style={[styles.customerPhone, { color: colors.textSecondary }]}>{item.phoneNo}</Text>}
         </View>
-        <View style={styles.menuButton}>
-          <Text style={[styles.menuIcon, { color: colors.textSecondary }]}>⋮</Text>
-        </View>
+        {!readOnly && <Icon name="dots-vertical" size={24} color={colors.textSecondary} />}
       </View>
-      <View style={styles.customerDetails}>
-        <Text style={[styles.customerGstin, { color: colors.textSecondary }]} numberOfLines={1}>GSTIN: {item.gstin}</Text>
-        <Text style={[styles.customerAddress, { color: colors.textSecondary }]} numberOfLines={2}>{item.address1}</Text>
-      </View>
+      {(!!item.gstin || !!item.address1) && <View style={[styles.customerDetails, { borderTopColor: colors.border }]}>
+        {!!item.gstin && <Text style={[styles.customerGstin, { color: colors.textSecondary }]} numberOfLines={1}>GSTIN: {item.gstin}</Text>}
+        {!!item.address1 && <Text style={[styles.customerAddress, { color: colors.textSecondary }]} numberOfLines={2}>{item.address1}</Text>}
+      </View>}
     </TouchableOpacity>
   );
 
@@ -101,7 +112,7 @@ const CustomerList = () => {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.surface} />
       {/* Header */}
-      <View style={[styles.header, { backgroundColor: colors.surface }]}>
+      <View style={[styles.header, { backgroundColor: colors.surface, borderBottomColor: colors.border, paddingTop: insets.top + 12 }]}>
         <View style={styles.headerTopRow}>
           <TouchableOpacity onPress={() => navigation.goBack()} accessibilityRole="button" accessibilityLabel="Back" style={{ padding: 12 }}><Text style={{ color: colors.primary }}>‹ Back</Text></TouchableOpacity>
           <View style={styles.headerTitleWrap}>
@@ -114,52 +125,58 @@ const CustomerList = () => {
       </View>
 
       {/* Search Bar */}
-      <View style={[styles.searchContainer, { backgroundColor: colors.surface }]}>
-        <Text style={styles.searchIcon}>🔍</Text>
+      <View style={[styles.searchContainer, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <Icon name="magnify" size={22} color={colors.textSecondary} style={styles.searchIcon} />
         <TextInput
           style={[styles.searchInput, { color: colors.text }]}
           placeholder="Search by name, phone, or GSTIN..."
           value={searchQuery}
           onChangeText={handleSearch}
           placeholderTextColor={colors.textSecondary}
+          accessibilityLabel="Search customers"
         />
       </View>
 
       {/* Customer List */}
       {!!error && <TouchableOpacity onPress={loadCustomers}><Text style={{ color: colors.danger, padding: 16 }}>{error} Tap to retry.</Text></TouchableOpacity>}
-      {loading ? (
+      {loading && !loaded.current ? (
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={colors.primary} />
           <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Loading customers...</Text>
-        </View>
-      ) : filteredCustomers.length === 0 ? (
-        <View style={styles.emptyContainer}>
-          <Text style={styles.emptyIcon}>👥</Text>
-          <Text style={[styles.emptyTitle, { color: colors.text }]}>No customers found</Text>
-          <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-            {searchQuery ? 'Try adjusting your search' : 'Add your first customer to get started'}
-          </Text>
         </View>
       ) : (
         <FlatList
           data={filteredCustomers}
           renderItem={renderCustomer}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContainer}
+          contentContainerStyle={[styles.listContainer, { flexGrow: 1, paddingBottom: insets.bottom + 100 }]}
           showsVerticalScrollIndicator={false}
           refreshing={loading}
           onRefresh={loadCustomers}
-
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={5}
+          ListEmptyComponent={<View style={styles.emptyContainer}>
+            <Icon name="account-group-outline" size={48} color={colors.textSecondary} />
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>No customers found</Text>
+            <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+              {searchQuery ? 'Try adjusting your search' : readOnly ? 'No customers in this account' : 'Add your first customer to get started'}
+            </Text>
+          </View>}
         />
       )}
 
       {/* Floating Action Button */}
       {!readOnly && <TouchableOpacity
-        style={[styles.fab, { backgroundColor: colors.primary }]}
+        style={[styles.fab, { backgroundColor: colors.primary, bottom: insets.bottom + 20 }]}
         onPress={() => navigation.navigate('AddCustomer')}
         activeOpacity={0.8}
+        accessibilityRole="button"
+        accessibilityLabel="Add customer"
       >
-        <Text style={styles.fabIcon}>+</Text>
+        <Icon name="plus" size={28} color="#fff" />
       </TouchableOpacity>}
 
       {/* Menu Modal */}
@@ -176,14 +193,14 @@ const CustomerList = () => {
               style={styles.menuItem}
               onPress={handleEditCustomer}
             >
-              <Text style={styles.menuItemIcon}>✏️</Text>
+              <Icon name="pencil-outline" size={22} color={colors.primary} style={styles.menuItemIcon} />
               <Text style={[styles.menuText, { color: colors.primary }]}>Edit Customer</Text>
             </TouchableOpacity>
             <TouchableOpacity 
               style={styles.menuItem}
               onPress={closeMenu}
             >
-              <Text style={styles.menuItemIcon}>❌</Text>
+              <Icon name="close" size={22} color={colors.textSecondary} style={styles.menuItemIcon} />
               <Text style={[styles.menuText, { color: colors.textSecondary }]}>Cancel</Text>
             </TouchableOpacity>
           </View>

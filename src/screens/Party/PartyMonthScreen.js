@@ -1,5 +1,6 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
+  StatusBar,
   ActivityIndicator,
   FlatList,
   StyleSheet,
@@ -15,6 +16,7 @@ import {
 } from '@react-navigation/native';
 import { vehicleTripService } from '../../config/firebase';
 import { useTheme } from '../../hooks/useTheme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const monthLabel = key => {
   const [year, month] = key.split('-').map(Number);
@@ -28,38 +30,43 @@ export default function PartyMonthScreen() {
   const navigation = useNavigation();
   const route = useRoute();
   const { colors } = useTheme();
-  const { partyId, to, vehicleNo } = route.params || {};
-  const [summary, setSummary] = useState(null);
+  const { partyId, to, vehicleNo, initialSummary } = route.params || {};
+  const [summary, setSummary] = useState(initialSummary || null);
+  const request = useRef(0);
+  const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const reload = useCallback(async () => {
+    const id = ++request.current;
     setLoading(true);
     setError('');
     try {
       const result = await (vehicleNo
         ? vehicleTripService.getVehicleSummary(vehicleNo)
         : vehicleTripService.getPartySummary(partyId));
+      if (id !== request.current) return;
       if (!result) throw new Error('History was not found.');
       setSummary(result);
     } catch (failure) {
-      setError(failure.message || 'Unable to load months.');
+      if (id === request.current) setError(failure.message || 'Unable to load months.');
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
   }, [partyId, vehicleNo]);
   useFocusEffect(
     useCallback(() => {
       reload();
+      return () => { request.current++; };
     }, [reload]),
   );
 
-  const months = Object.entries(summary?.monthCounts || {})
+  const months = useMemo(() => Object.entries(summary?.monthCounts || {})
     .filter(
       ([key, count]) =>
         /^\d{4}-(0[1-9]|1[0-2])$/.test(key) && Number(count) > 0,
     )
-    .sort(([a], [b]) => b.localeCompare(a));
+    .sort(([a], [b]) => b.localeCompare(a)), [summary]);
   const open = month =>
     navigation.navigate(vehicleNo ? 'VehicleDetails' : 'PartyDetails', {
       vehicleNo,
@@ -70,7 +77,8 @@ export default function PartyMonthScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <View style={[styles.hero, { backgroundColor: colors.primary }]}>
+      <StatusBar barStyle="light-content" />
+      <View style={[styles.hero, { backgroundColor: colors.primary, paddingTop: insets.top + 12 }]}>
         <TouchableOpacity
           onPress={() => navigation.goBack()}
           accessibilityLabel="Back"
@@ -83,7 +91,7 @@ export default function PartyMonthScreen() {
             {vehicleNo ? 'VEHICLE HISTORY' : 'PARTY HISTORY'}
           </Text>
           <Text style={styles.title} numberOfLines={2}>
-            {summary?.vehicleNo || summary?.to || to}
+            {summary?.vehicleNo || vehicleNo || summary?.to || to}
           </Text>
           <Text style={styles.subtitle}>
             {summary?.loadCount || 0} {vehicleNo ? 'trips' : 'loads'} across{' '}
@@ -91,16 +99,15 @@ export default function PartyMonthScreen() {
           </Text>
         </View>
       </View>
-      {loading ? (
+      {!!error && <TouchableOpacity accessibilityRole="button" style={{ padding: 16 }} onPress={reload}>
+        <Text style={{ color: colors.danger }}>{error} Tap to retry.</Text>
+      </TouchableOpacity>}
+      {loading && !summary ? (
         <ActivityIndicator
           style={styles.center}
           size="large"
           color={colors.primary}
         />
-      ) : error ? (
-        <TouchableOpacity style={styles.center} onPress={reload}>
-          <Text style={{ color: colors.text }}>{error} Tap to retry.</Text>
-        </TouchableOpacity>
       ) : (
         <FlatList
           data={months}
@@ -160,7 +167,10 @@ export default function PartyMonthScreen() {
               />
             </TouchableOpacity>
           )}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 24 }]}
+          initialNumToRender={10}
+          maxToRenderPerBatch={8}
+          windowSize={5}
         />
       )}
     </View>

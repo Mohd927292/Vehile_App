@@ -1,10 +1,23 @@
 import { escapeHtml, safeSpreadsheetText } from './tripData';
-export const reportAmount = row =>
+
+const validAmount = value => {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  if (typeof value === 'string' && !value.trim()) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+};
+
+// A pair may reference its parent vehicle total. Show that recorded value on
+// every pair as requested, without allocating it or changing the stored amount.
+export const reportAmountValue = row =>
   row.amountIsShared
-    ? 'Shared vehicle trip total'
-    : row.amount == null || row.amount === ''
-    ? '—'
-    : String(row.amount);
+    ? validAmount(row.tripAmount) ?? validAmount(row.amount)
+    : validAmount(row.amount);
+
+export const reportAmount = row => {
+  const amount = reportAmountValue(row);
+  return amount === null ? '' : String(amount);
+};
 export const reportRows = rows =>
   rows.flatMap(row =>
     (row.locations || [{ from: row.from, to: row.to }]).map(location => ({
@@ -22,15 +35,32 @@ export const excelRows = rows =>
     Driver: safeSpreadsheetText(row.driverName),
     From: safeSpreadsheetText(row.from),
     To: safeSpreadsheetText(row.to),
-    Amount: reportAmount(row),
-    'Vehicle trip total (reference only)': row.amountIsShared
-      ? row.tripAmount ?? ''
-      : '',
+    Amount: reportAmountValue(row) ?? '',
   }));
-export const reportHtml = (
-  rows,
-  title,
-) => `<!doctype html><html><head><meta charset="utf-8"><style>
+
+// Measure in one pass without spreading all entries into Math.max. Large
+// exports can exceed JavaScript's argument limit even when the workbook fits.
+export const excelLayout = data => {
+  const keys = Object.keys(data[0] || {});
+  const columns = keys.map(key => ({ wch: Math.max(12, key.length + 2) }));
+  const rows = [{ hpt: 24 }];
+  for (const row of data) {
+    let height = 24;
+    keys.forEach((key, index) => {
+      const lines = String(row[key] ?? '').split('\n');
+      height = Math.max(height, lines.length * 15);
+      for (const line of lines) {
+        columns[index].wch = Math.max(columns[index].wch, line.length + 2);
+      }
+    });
+    rows.push({ hpt: height });
+  }
+  return { columns, rows };
+};
+
+export const reportHtml = (rows, title) => {
+  const records = reportRows(rows);
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
 @page { size:A4; margin:20pt 20pt 32pt; @bottom-right { content: "Page " counter(page) " / " counter(pages); font:9pt Arial; color:#666; } } *{box-sizing:border-box} body{font-family:Arial,sans-serif;color:#111;margin:0;font-size:11pt}
 h1{font-size:16pt;margin:0} .top{display:flex;justify-content:space-between;align-items:center;margin:0 0 12pt}
 .card{border:.6pt solid #666;border-radius:2pt;margin-bottom:10pt;break-inside:avoid;page-break-inside:avoid}
@@ -39,20 +69,22 @@ h1{font-size:16pt;margin:0} .top{display:flex;justify-content:space-between;alig
 .amount{font-size:12pt;margin-top:4pt}.cell{padding:6pt 8pt}.label{color:#666;font-weight:bold;font-size:9pt;margin-bottom:2pt}
 .value{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.35}.note{font-size:9pt;color:#666} .card.long{break-inside:auto;page-break-inside:auto}
 </style></head><body><div class="top"><h1>${escapeHtml(
-  title,
-)}</h1><span>Total rows: ${reportRows(rows).length}</span></div>
-${reportRows(rows)
+    title,
+  )}</h1><span>Total rows: ${records.length}</span></div>
+${records
   .map(
     (row, index) =>
       `<section class="card ${
         (row.from + row.to).length > 1800 ? 'long' : ''
       }"><div class="header"><div class="date"><span class="sl">SL ${
         index + 1
-      }</span>${escapeHtml(row.date)}</div><div class="amount">Amount: ${
-        row.amountIsShared
-          ? 'Shared trip'
-          : '₹ ' + escapeHtml(reportAmount(row))
-      }</div></div>${[
+      }</span>${escapeHtml(row.date)}</div>${
+        reportAmountValue(row) === null
+          ? ''
+          : `<div class="amount">Amount: ₹ ${escapeHtml(
+              reportAmount(row),
+            )}</div>`
+      }</div>${[
         ['Driver', row.driverName],
         ['Vehicle', row.vehicleNo],
         ['From', row.from],
@@ -67,3 +99,4 @@ ${reportRows(rows)
         .join('')}</section>`,
   )
   .join('')}</body></html>`;
+};

@@ -1,4 +1,5 @@
 import { referenceCache } from '../services/referenceCache';
+import { tablePreviewCache } from '../services/tablePreviewCache';
 import { loadRecords, searchKey } from '../utils/loadRecords';
 import { getApps, initializeApp } from '@react-native-firebase/app';
 import {
@@ -195,6 +196,7 @@ const tripService = {
       return tripRef.id;
     }).then(result => {
       referenceCache.invalidate();
+      tablePreviewCache.invalidate();
       return result;
     });
   },
@@ -217,6 +219,7 @@ const tripService = {
       transaction.delete(tripRef);
     }).then(result => {
       referenceCache.invalidate();
+      tablePreviewCache.invalidate();
       return result;
     });
   },
@@ -244,6 +247,7 @@ const tripService = {
       transaction.delete(archiveRef);
     }).then(result => {
       referenceCache.invalidate();
+      tablePreviewCache.invalidate();
       return result;
     });
   },
@@ -303,8 +307,25 @@ const tripService = {
       });
     }).then(result => {
       referenceCache.invalidate();
+      tablePreviewCache.invalidate();
       return result;
     });
+  },
+
+  getLoadRecordsByIds: async (ids, workspaceId) => {
+    // Capture scope before awaiting: an administrator may switch workspaces
+    // while an export is in progress. Bound concurrent native bridge requests.
+    const refs = workspaceCollections(workspaceId);
+    const records = [];
+    for (let index = 0; index < ids.length; index += 20) {
+      const snapshots = await Promise.all(
+        ids.slice(index, index + 20).map(id => getDoc(doc(refs.loads, id))),
+      );
+      for (const snapshot of snapshots)
+        if (snapshot.exists())
+          records.push({ ...snapshot.data(), id: snapshot.id });
+    }
+    return records;
   },
 
   getLoadPage: async ({
@@ -349,7 +370,15 @@ const tripService = {
       constraints.push(where('dateTimestamp', '>=', Timestamp.fromDate(start)));
     if (end)
       constraints.push(where('dateTimestamp', '<=', Timestamp.fromDate(end)));
-    const actualSort = start || end ? 'dateTimestamp' : sortField;
+    // Shared pairs deliberately store amount=null to avoid duplicating totals.
+    // tripAmount is populated for every current load and matches the value the
+    // table displays, including shared amounts, zero and unavailable amounts.
+    const actualSort =
+      start || end
+        ? 'dateTimestamp'
+        : sortField === 'amount'
+        ? 'tripAmount'
+        : sortField;
     constraints.push(orderBy(actualSort, direction));
     if (cursor) constraints.push(startAfter(cursor));
     constraints.push(limit(pageSize));

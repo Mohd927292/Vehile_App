@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
+  StatusBar,
   ActivityIndicator,
   Alert,
   FlatList,
@@ -14,15 +15,25 @@ import {
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { tripService } from '../config/firebase';
 import { useTheme } from '../hooks/useTheme';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useDebounce } from '../hooks/useDebounce';
+import { useTripTableData } from '../hooks/useTripTableData';
+import {
+  tablePreviewCache,
+  tableQueryKey,
+} from '../services/tablePreviewCache';
 import { getWorkspaceId, LEGACY_WORKSPACE } from '../services/workspace';
 import { exportTripReport } from '../services/reportExport';
 import { reportAmount } from '../utils/tripReport';
 import { loadRecords } from '../utils/loadRecords';
+import { selectedExportRows } from '../utils/selectedExportRows';
+
+tablePreviewCache.configureStorage(AsyncStorage);
 
 const imageIcons = {
   pdf: Icon.getImageSourceSync('file-pdf-box', 32, '#c62828'),
@@ -30,13 +41,10 @@ const imageIcons = {
 };
 export default function TripTable({ title, vehicleNo, partyId, month }) {
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { readOnly } = useWorkspace();
+  const { readOnly, user } = useWorkspace();
   const scope = useRef(getWorkspaceId()).current;
-  const [rows, setRows] = useState([]),
-    [loading, setLoading] = useState(true),
-    [more, setMore] = useState(false),
-    [error, setError] = useState('');
   const [busy, setBusy] = useState(false),
     [search, setSearch] = useState(''),
     [direction, setDirection] = useState('desc'),
@@ -47,13 +55,8 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
     [sortOpen, setSortOpen] = useState(false);
   const [selected, setSelected] = useState(new Set()),
     [exportCount, setExportCount] = useState(0);
-  const [pageNumber, setPageNumber] = useState(0);
-  const pageStarts = useRef([null]),
-    selectedRecords = useRef(new Map()),
-    tableList = useRef(null);
-  const cursor = useRef(null),
-    generation = useRef(0),
-    loadingMore = useRef(false),
+  const selectedRecords = useRef(new Map()),
+    tableList = useRef(null),
     exportBusy = useRef(false);
   const queryText = useDebounce(search, 300);
   const options = useMemo(
@@ -105,66 +108,19 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
     },
     [options, scope, vehicleNo, direction, partyId, month],
   );
-  const reload = useCallback(async () => {
-    const id = ++generation.current;
-    setLoading(true);
-    setError('');
-    setSelected(new Set());
-    selectedRecords.current.clear();
-    setPageNumber(0);
-    pageStarts.current = [null];
-    cursor.current = null;
-    try {
-      const result = await page(null);
-      if (id !== generation.current) return;
-      setRows(result.trips);
-      cursor.current = result.cursor;
-      setMore(result.hasMore);
-    } catch (failure) {
-      if (id === generation.current) setError(failure.message);
-    } finally {
-      if (id === generation.current) setLoading(false);
-    }
-  }, [page]);
-  useFocusEffect(
-    useCallback(() => {
-      reload();
-      return () => {
-        generation.current++;
-      };
-    }, [reload]),
-  );
-  const goToPage = async target => {
-    if (
-      loading ||
-      busy ||
-      loadingMore.current ||
-      target < 0 ||
-      (target > pageNumber && !more)
-    )
-      return;
-    loadingMore.current = true;
-    setBusy(true);
-    setError('');
-    const id = generation.current;
-    const start =
-      target > pageNumber ? cursor.current : pageStarts.current[target];
-    try {
-      const result = await page(start);
-      if (id !== generation.current) return;
-      pageStarts.current[target] = start;
-      setRows(result.trips);
-      cursor.current = result.cursor;
-      setMore(result.hasMore);
-      setPageNumber(target);
-      tableList.current?.scrollToOffset({ offset: 0, animated: false });
-    } catch (failure) {
-      if (id === generation.current) setError(failure.message);
-    } finally {
-      loadingMore.current = false;
-      setBusy(false);
-    }
-  };
+  const queryKey = tableQueryKey(user?.uid, scope, options);
+  const { rows, loading, preview, more, error, pageNumber, reload, goToPage } =
+    useTripTableData({
+      queryKey,
+      fetchPage: page,
+      onReset: () => {
+        selectedRecords.current.clear();
+        setSelected(new Set());
+      },
+      onPageChanged: () =>
+        tableList.current?.scrollToOffset({ offset: 0, animated: false }),
+    });
+  const unavailable = busy || loading || preview || search !== queryText;
   const selectLoaded = () => {
     for (const row of rows) selectedRecords.current.set(row.id, row);
     setSelected(new Set(selectedRecords.current.keys()));
@@ -185,19 +141,32 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
     [rows],
   );
   const exportFile = async format => {
-    if (exportBusy.current || loading || search !== queryText) return;
+    if (exportBusy.current || unavailable) return;
     exportBusy.current = true;
     setBusy(true);
-    setExportCount(0);
+    setExportCount(selected.size);
     try {
-      let data = [...selectedRecords.current.values()];
-      if (!selected.size) {
+      let data;
+      if (selected.size && scope !== LEGACY_WORKSPACE) {
+        const selection = [...selectedRecords.current.values()];
+        // The preview and selected row objects are never the financial source
+        // of truth. Resolve the exact selected IDs from the server again.
+        const freshRows = await tripService.getLoadRecordsByIds(
+          [...selected],
+          scope,
+        );
+        data = selectedExportRows(freshRows, selection, options);
+      } else {
         let nextCursor = null,
           hasMore = true;
         data = [];
         while (hasMore) {
           const result = await page(nextCursor);
-          data.push(...result.trips);
+          data.push(
+            ...result.trips.filter(
+              row => !selected.size || selected.has(row.id),
+            ),
+          );
           setExportCount(data.length);
           nextCursor = result.cursor;
           hasMore = result.hasMore;
@@ -320,17 +289,34 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
         widths={widths}
         colors={colors}
         readOnly={readOnly}
+        disabled={unavailable}
         toggle={toggle}
         edit={edit}
         remove={remove}
       />
     ),
-    [selected, pageNumber, widths, colors, readOnly, toggle, edit, remove],
+    [
+      selected,
+      pageNumber,
+      widths,
+      colors,
+      readOnly,
+      unavailable,
+      toggle,
+      edit,
+      remove,
+    ],
   );
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <View style={[styles.header, { backgroundColor: colors.primary }]}>
+      <StatusBar barStyle="light-content" />
+      <View
+        style={[
+          styles.header,
+          { backgroundColor: colors.primary, paddingTop: insets.top + 12 },
+        ]}
+      >
         <TouchableOpacity
           accessibilityLabel="Back"
           onPress={() => navigation.goBack()}
@@ -362,9 +348,9 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
           <TouchableOpacity
             key={format}
             accessibilityLabel={`Export ${format.toUpperCase()}`}
-            disabled={busy || loading || search !== queryText}
+            disabled={unavailable}
             onPress={() => exportFile(format)}
-            style={styles.action}
+            style={[styles.action, unavailable && styles.disabled]}
           >
             <Image
               source={imageIcons[format]}
@@ -385,7 +371,7 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
       </View>
       <ScrollView
         horizontal
-        style={{ maxHeight: 52 }}
+        style={{ maxHeight: 46 }}
         contentContainerStyle={{
           paddingHorizontal: 12,
           alignItems: 'center',
@@ -422,18 +408,18 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
           </TouchableOpacity>
         )}
         {!selected.size && rows.length > 0 && (
-          <TouchableOpacity onPress={selectLoaded}>
+          <TouchableOpacity disabled={unavailable} onPress={selectLoaded}>
             <Text style={{ color: colors.primary }}>Select loaded rows</Text>
           </TouchableOpacity>
         )}
         {!!selected.size && (
           <>
-            <TouchableOpacity onPress={selectLoaded}>
+            <TouchableOpacity disabled={unavailable} onPress={selectLoaded}>
               <Text style={{ color: colors.primary }}>Select loaded</Text>
             </TouchableOpacity>
             {!readOnly && (
               <TouchableOpacity
-                disabled={busy || loading}
+                disabled={unavailable}
                 onPress={archiveSelected}
               >
                 <Text style={{ color: colors.primary }}>
@@ -457,134 +443,145 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
           paddingBottom: 8,
         }}
       >
-        One From → To pair per row · Hold a row to select · Search matches word
-        beginnings
+        One route per row · Swipe sideways for more · Hold a row to select
       </Text>
-      <View style={{ height: 30, justifyContent: 'center' }}>
-        {busy && (
-          <Text style={{ paddingHorizontal: 12, color: colors.primary }}>
-            {exportBusy.current
-              ? `Preparing ${exportCount} entries…`
-              : 'Loading…'}
-          </Text>
+      <View style={styles.status} accessibilityLiveRegion="polite">
+        {(loading || busy) && (
+          <ActivityIndicator size="small" color={colors.primary} />
         )}
+        <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+          {exportBusy.current
+            ? `Preparing ${exportCount} entries…`
+            : loading
+            ? preview
+              ? 'Saved entries · Updating…'
+              : rows.length
+              ? 'Updating entries…'
+              : 'Loading entries…'
+            : preview
+            ? 'Saved entries · Connect to update and edit'
+            : `${rows.length} entries on this page`}
+        </Text>
+        <TouchableOpacity
+          disabled={loading || busy}
+          onPress={reload}
+          accessibilityLabel="Refresh entries"
+          style={styles.refresh}
+        >
+          <Icon name="refresh" size={20} color={colors.primary} />
+        </TouchableOpacity>
       </View>
       {!!error && (
         <TouchableOpacity onPress={reload}>
           <Text style={{ color: '#b42318', padding: 12 }}>{error} · Retry</Text>
         </TouchableOpacity>
       )}
-      {loading ? (
-        <ActivityIndicator style={{ flex: 1 }} color={colors.primary} />
-      ) : (
-        <ScrollView
-          horizontal
-          directionalLockEnabled
-          keyboardDismissMode="on-drag"
-          keyboardShouldPersistTaps="handled"
-          style={{ flex: 1 }}
-        >
-          <View style={{ width: totalWidth, flex: 1 }}>
-            <View
-              style={[
-                styles.row,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}
-            >
-              {[
-                'SL',
-                'Date',
-                'Vehicle',
-                'Driver',
-                'From',
-                'To',
-                'Amount',
-                'Actions',
-              ].map((label, index) => (
-                <Text
-                  key={label}
-                  style={[
-                    styles.cell,
-                    {
-                      width: widths[index],
-                      fontWeight: '700',
-                      color: colors.text,
-                    },
-                  ]}
-                >
-                  {label}
-                </Text>
-              ))}
-            </View>
-            <FlatList
-              ref={tableList}
-              data={rows}
-              keyboardDismissMode="on-drag"
-              keyboardShouldPersistTaps="handled"
-              extraData={selected}
-              renderItem={renderRow}
-              keyExtractor={item => item.id}
-              onRefresh={reload}
-              refreshing={loading}
-              initialNumToRender={12}
-              maxToRenderPerBatch={12}
-              windowSize={5}
-              ListEmptyComponent={
-                <Text style={{ padding: 24, color: colors.text }}>
-                  No matching entries.
-                </Text>
-              }
-            />
+      <ScrollView
+        horizontal
+        directionalLockEnabled
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        style={{ flex: 1 }}
+      >
+        <View style={{ width: totalWidth, flex: 1 }}>
+          <View
+            style={[
+              styles.row,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            {[
+              'SL',
+              'Date',
+              'Vehicle',
+              'Driver',
+              'From',
+              'To',
+              'Amount',
+              'Actions',
+            ].map((label, index) => (
+              <Text
+                key={label}
+                style={[
+                  styles.cell,
+                  {
+                    width: widths[index],
+                    fontWeight: '700',
+                    color: colors.text,
+                  },
+                ]}
+              >
+                {label}
+              </Text>
+            ))}
           </View>
-        </ScrollView>
-      )}
-      {!loading && (
-        <View
-          style={{
-            flexDirection: 'row',
-            justifyContent: 'space-between',
-            padding: 12,
-            paddingBottom: 24,
-            backgroundColor: colors.surface,
-          }}
-        >
-          <TouchableOpacity
-            disabled={busy || pageNumber === 0}
-            onPress={() => goToPage(pageNumber - 1)}
-            accessibilityLabel="Previous page"
-            style={styles.chip}
-          >
-            <Text
-              style={{
-                color:
-                  busy || pageNumber === 0
-                    ? colors.textSecondary
-                    : colors.primary,
-              }}
-            >
-              ← Previous
-            </Text>
-          </TouchableOpacity>
-          <Text style={{ color: colors.text, padding: 12 }}>
-            Page {pageNumber + 1}
-            {selected.size ? ` · ${selected.size} selected` : ''}
-          </Text>
-          <TouchableOpacity
-            disabled={busy || !more}
-            onPress={() => goToPage(pageNumber + 1)}
-            accessibilityLabel="Next page"
-            style={styles.chip}
-          >
-            <Text
-              style={{
-                color: busy || !more ? colors.textSecondary : colors.primary,
-              }}
-            >
-              Next →
-            </Text>
-          </TouchableOpacity>
+          <FlatList
+            ref={tableList}
+            data={rows}
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+            extraData={selected}
+            renderItem={renderRow}
+            keyExtractor={item => item.id}
+            onRefresh={reload}
+            refreshing={loading && rows.length > 0}
+            initialNumToRender={12}
+            maxToRenderPerBatch={12}
+            windowSize={5}
+            ListEmptyComponent={
+              <Text style={{ padding: 24, color: colors.text }}>
+                {loading ? 'Loading entries…' : 'No matching entries.'}
+              </Text>
+            }
+          />
         </View>
-      )}
+      </ScrollView>
+      <View
+        style={{
+          flexDirection: 'row',
+          justifyContent: 'space-between',
+          padding: 12,
+          paddingBottom: insets.bottom + 12,
+          backgroundColor: colors.surface,
+        }}
+      >
+        <TouchableOpacity
+          disabled={unavailable || pageNumber === 0}
+          onPress={() => goToPage(pageNumber - 1)}
+          accessibilityLabel="Previous page"
+          style={styles.chip}
+        >
+          <Text
+            style={{
+              color:
+                unavailable || pageNumber === 0
+                  ? colors.textSecondary
+                  : colors.primary,
+            }}
+          >
+            ← Previous
+          </Text>
+        </TouchableOpacity>
+        <Text style={{ color: colors.text, padding: 12 }}>
+          Page {pageNumber + 1}
+          {selected.size ? ` · ${selected.size} selected` : ''}
+        </Text>
+        <TouchableOpacity
+          disabled={unavailable || !more}
+          onPress={() => goToPage(pageNumber + 1)}
+          accessibilityLabel="Next page"
+          style={styles.chip}
+        >
+          <Text
+            style={{
+              color:
+                unavailable || !more ? colors.textSecondary : colors.primary,
+            }}
+          >
+            Next →
+          </Text>
+        </TouchableOpacity>
+      </View>
       {datePick && (
         <DateTimePicker
           value={(datePick === 'from' ? fromDate : toDate) || new Date()}
@@ -679,6 +676,7 @@ const TripTableRow = React.memo(function TripTableRow({
   widths,
   colors,
   readOnly,
+  disabled,
   toggle,
   edit,
   remove,
@@ -686,14 +684,15 @@ const TripTableRow = React.memo(function TripTableRow({
   return (
     <TouchableOpacity
       accessibilityRole="checkbox"
-      accessibilityState={{ checked: checked }}
+      accessibilityState={{ checked: checked, disabled }}
+      disabled={disabled}
       onLongPress={() => toggle(item.id)}
       onPress={() => selectionMode && toggle(item.id)}
       style={[
         styles.row,
         {
           backgroundColor: checked
-            ? '#dcecff'
+            ? colors.primary + '24'
             : index % 2
             ? colors.background
             : colors.surface,
@@ -730,6 +729,7 @@ const TripTableRow = React.memo(function TripTableRow({
           <>
             <TouchableOpacity
               accessibilityLabel="Edit vehicle trip"
+              disabled={disabled}
               onPress={() => edit(item.tripId)}
               style={styles.action}
             >
@@ -737,6 +737,7 @@ const TripTableRow = React.memo(function TripTableRow({
             </TouchableOpacity>
             <TouchableOpacity
               accessibilityLabel="Archive vehicle trip"
+              disabled={disabled}
               onPress={() => remove(item)}
               style={styles.action}
             >
@@ -750,11 +751,31 @@ const TripTableRow = React.memo(function TripTableRow({
 });
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', gap: 10, padding: 16, paddingTop: 50 },
-  title: { fontSize: 24, color: 'white', fontWeight: '700' },
+  header: { flexDirection: 'row', gap: 10, padding: 16 },
+  title: { fontSize: 21, color: 'white', fontWeight: '700' },
   toolbar: { flexDirection: 'row', alignItems: 'center', padding: 10, gap: 8 },
   search: { flex: 1, borderWidth: 1, borderRadius: 10, padding: 10 },
-  action: { padding: 9, alignItems: 'center' },
+  action: {
+    padding: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
+  },
+  disabled: { opacity: 0.4 },
+  status: {
+    minHeight: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+  },
+  refresh: {
+    marginLeft: 'auto',
+    minWidth: 44,
+    minHeight: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

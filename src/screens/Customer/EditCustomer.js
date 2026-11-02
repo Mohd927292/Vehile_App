@@ -1,6 +1,6 @@
 import { referenceCache } from '../../services/referenceCache';
 import { workspaceCollection, assertWritableWorkspace } from '../../services/workspace';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -20,12 +20,17 @@ import {
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { doc, updateDoc, serverTimestamp, getDocs, query, where, limit } from '@react-native-firebase/firestore';
 import { useTheme } from '../../hooks/useTheme';
+import { usePaperTheme } from '../../hooks/usePaperTheme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { normalizeCustomerName, validateCustomerInput } from '../../utils/customerValidation';
 import { partyKey } from '../../utils/tripData';
 
 const EditCustomer = () => {
   const navigation = useNavigation();
   const route = useRoute();
+  const paperTheme = usePaperTheme();
+  const insets = useSafeAreaInsets();
+  const savingRef = useRef(false);
   const customer = route.params?.customer;
   const {colors} = useTheme();
   
@@ -51,7 +56,7 @@ const EditCustomer = () => {
   };
 
   const handleUpdateCustomer = async () => {
-    if (isSaving) return;
+    if (savingRef.current) return;
 
     if (!customer?.id) {
       Alert.alert('Error', 'Customer not found. Please go back and try again.');
@@ -66,6 +71,7 @@ const EditCustomer = () => {
 
 
     try {
+      savingRef.current = true;
       setIsSaving(true);
       const workspaceId = assertWritableWorkspace();
       const name = normalizeCustomerName(customerData.msName);
@@ -107,32 +113,28 @@ const EditCustomer = () => {
       await updateDoc(customerDoc, customerDataToSave);
       referenceCache.invalidate();
 
-      Alert.alert('Success', 'Customer updated successfully!', [
-        {
-          text: 'OK',
-          onPress: () => navigation.goBack(),
-        },
-      ]);
+      if (navigation.isFocused()) navigation.goBack();
     } catch (error) {
       console.error('Error updating customer:', error);
-      Alert.alert(
+      if (navigation.isFocused()) Alert.alert(
         'Error',
         error.message || 'Failed to update customer. Please try again.'
       );
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
   };
 
   return (
-    <PaperProvider>
+    <PaperProvider theme={paperTheme}>
       <KeyboardAvoidingView
         style={[styles.container, { backgroundColor: colors.background }]}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
       >
         <Appbar.Header style={[styles.appbar, { backgroundColor: colors.background  }]} elevated>
-          <Appbar.BackAction onPress={() => navigation.goBack()} />
+          <Appbar.BackAction disabled={isSaving} onPress={() => navigation.goBack()} />
           <Appbar.Content title="Edit Customer" titleStyle={[styles.appbarTitle, { color: colors.text }]} />
         </Appbar.Header>
 
@@ -141,11 +143,13 @@ const EditCustomer = () => {
           contentContainerStyle={styles.formContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
         >
           <View style={[styles.formCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             
          
             <TextInput
+              editable={!isSaving}
               label="M/s Name *"
               value={customerData.msName}
               onChangeText={(value) => handleInputChange('msName', value)}
@@ -164,6 +168,7 @@ const EditCustomer = () => {
             </Text>
 
             <TextInput
+              editable={!isSaving}
               label="Address 1"
               value={customerData.address1}
               onChangeText={(value) => handleInputChange('address1', value)}
@@ -180,6 +185,7 @@ const EditCustomer = () => {
             />
 
             <TextInput
+              editable={!isSaving}
               label="Address 2"
               value={customerData.address2}
               onChangeText={(value) => handleInputChange('address2', value)}
@@ -196,6 +202,7 @@ const EditCustomer = () => {
             />
 
             <TextInput
+              editable={!isSaving}
               label="GSTIN"
               value={customerData.gstin}
               onChangeText={(value) => handleInputChange('gstin', value)}
@@ -211,6 +218,7 @@ const EditCustomer = () => {
             />
 
             <TextInput
+              editable={!isSaving}
               label="Phone No"
               value={customerData.phoneNo}
               onChangeText={(value) => handleInputChange('phoneNo', value)}
@@ -226,6 +234,7 @@ const EditCustomer = () => {
             />
 
             <TextInput
+              editable={!isSaving}
               label="Email (Optional)"
               value={customerData.email}
               onChangeText={(value) => handleInputChange('email', value)}
@@ -248,7 +257,7 @@ const EditCustomer = () => {
           onPress={handleUpdateCustomer}
           disabled={isSaving}
           loading={isSaving}
-          style={styles.saveButton}
+          style={[styles.saveButton, { marginBottom: insets.bottom + 12 }]}
           contentStyle={styles.saveButtonContent}
           buttonColor={colors.primary}
         >

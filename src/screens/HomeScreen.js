@@ -1,11 +1,12 @@
 import React from 'react';
-import { Alert, View, Text, TouchableOpacity, StyleSheet, ScrollView, useWindowDimensions } from 'react-native';
+import { StatusBar, Alert, View, Text, TouchableOpacity, StyleSheet, ScrollView, useWindowDimensions } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { getAuth, signOut } from '@react-native-firebase/auth';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useTheme } from '../hooks/useTheme';
 import { useWorkspace } from '../context/WorkspaceContext';
 import WorkspaceSwitcher from '../components/WorkspaceSwitcher';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const destinations = [
   { label: 'Add Trip', detail: 'Record a journey', icon: 'plus-circle-outline', screen: 'TripEntry', write: true },
@@ -20,17 +21,19 @@ export default function HomeScreen() {
   const { colors, toggleTheme, isDark } = useTheme();
   const { workspace, isAdmin, readOnly, member } = useWorkspace();
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const logout = async () => {
     try { await signOut(getAuth()); }
     catch { Alert.alert('Sign out failed', 'Please try again.'); }
   };
   return <View style={[styles.container, { backgroundColor: colors.background }]}>
-    <View style={[styles.header, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
+    <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
+    <View style={[styles.header, { backgroundColor: colors.surface, borderBottomColor: colors.border, paddingTop: insets.top + 12 }]}>
       <WorkspaceSwitcher />
       <TouchableOpacity onPress={toggleTheme} accessibilityRole="button" accessibilityLabel="Toggle theme" style={styles.iconButton}><Icon name={isDark ? 'white-balance-sunny' : 'moon-waning-crescent'} color={colors.primary} size={24} /></TouchableOpacity>
     </View>
-    <ScrollView contentContainerStyle={styles.content}>
+    <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 20 }]}>
       <Text style={[styles.eyebrow, { color: colors.primary }]}>TRIPTRACK {isAdmin ? ' / ADMIN' : ''}</Text>
       <Text style={[styles.title, { color: colors.text }]}>{readOnly ? 'Existing records' : 'Your transport desk'}</Text>
       <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{readOnly ? 'Preserved for review. Choose where to place these records before making changes.' : `Working in ${workspace?.displayName}’s account`}</Text>
