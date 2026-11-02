@@ -1,13 +1,6 @@
+import Text from '../../components/AppText';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import {
-  StatusBar,
-  ActivityIndicator,
-  FlatList,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { StatusBar, ActivityIndicator, FlatList, StyleSheet, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import {
   useFocusEffect,

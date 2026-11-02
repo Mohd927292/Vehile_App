@@ -1,3 +1,4 @@
+import { TextInput, Text } from './AppPaper';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
@@ -8,7 +9,7 @@ import {
   Keyboard,
   useWindowDimensions,
 } from 'react-native';
-import { TextInput, Text, Portal } from 'react-native-paper';
+import { Portal } from 'react-native-paper';
 import { useDebounce } from '../hooks/useDebounce';
 import { useTheme } from '../hooks/useTheme';
 
@@ -40,7 +41,30 @@ export function suggestionPlacement(anchor, viewport, keyboardTop, count) {
 }
 
 const suggestionLabel = item =>
-  item.vehicleNo || item.name || item.label || item.driverName || '';
+  String(
+    item.vehicleNo || item.name || item.label || item.driverName || '',
+  ).toUpperCase();
+
+const sameFrame = (a, b) =>
+  a &&
+  a.x === b.x &&
+  a.y === b.y &&
+  a.width === b.width &&
+  a.height === b.height;
+const normalizedPrefix = text =>
+  String(text || '')
+    .normalize('NFKC')
+    .toUpperCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+const matchingSuggestions = (rows, text) => {
+  const prefix = normalizedPrefix(text);
+  if (!prefix) return [];
+  const matching = rows.filter(item =>
+    normalizedPrefix(suggestionLabel(item)).startsWith(prefix),
+  );
+  return matching.length === rows.length ? rows : matching;
+};
 
 const AutoSuggestInput = ({
   label,
@@ -49,7 +73,7 @@ const AutoSuggestInput = ({
   onSuggestionSelect,
   getSuggestions,
   placeholder,
-  autoCapitalize = 'none',
+  autoCapitalize = 'characters',
   style,
   onBlur,
   onFocus,
@@ -84,10 +108,16 @@ const AutoSuggestInput = ({
   const measure = useCallback(() => {
     if (!active.current) return;
     anchorView.current?.measureInWindow((x, y, width, height) => {
-      if (alive.current && active.current) setAnchor({ x, y, width, height });
+      if (alive.current && active.current) {
+        const next = { x, y, width, height };
+        setAnchor(current => (sameFrame(current, next) ? current : next));
+      }
     });
     portalView.current?.measureInWindow((x, y, width, height) => {
-      if (alive.current && active.current) setViewport({ x, y, width, height });
+      if (alive.current && active.current) {
+        const next = { x, y, width, height };
+        setViewport(current => (sameFrame(current, next) ? current : next));
+      }
     });
   }, []);
 
@@ -148,11 +178,17 @@ const AutoSuggestInput = ({
     if (
       !focused ||
       !debouncedValue?.trim() ||
-      value !== debouncedValue ||
       debouncedValue === lastSelectedValue.current
     ) {
       setLoading(false);
       setSuggestions([]);
+      return;
+    }
+    if (value !== debouncedValue) {
+      // Keep matching choices visible during debounce instead of rebuilding the
+      // portal on every key. Never retain choices from a different prefix.
+      setSuggestions(rows => matchingSuggestions(rows, value));
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -187,7 +223,17 @@ const AutoSuggestInput = ({
     clearTimeout(blurTimer.current);
     lastSelectedValue.current = suggestionLabel(suggestion);
     close();
-    onSuggestionSelect(suggestion);
+    onSuggestionSelect(
+      Object.fromEntries(
+        Object.entries(suggestion).map(([key, field]) => [
+          key,
+          ['vehicleNo', 'driverName', 'name', 'label'].includes(key) &&
+          typeof field === 'string'
+            ? field.toUpperCase()
+            : field,
+        ]),
+      ),
+    );
     input.current?.blur();
     Keyboard.dismiss();
   };
@@ -195,7 +241,8 @@ const AutoSuggestInput = ({
     selected.current = false;
     lastSelectedValue.current = null;
     request.current++;
-    setSuggestions([]);
+    setSuggestions(rows => matchingSuggestions(rows, text));
+    setLoading(false);
     onChangeText(text);
   };
   const handleBlur = () => {
@@ -251,7 +298,7 @@ const AutoSuggestInput = ({
           color={colors.primary}
         />
       )}
-      {focused && suggestions.length > 0 && (
+      {focused && (
         <Portal>
           <View
             ref={portalView}

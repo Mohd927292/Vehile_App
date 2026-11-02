@@ -2,18 +2,18 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   StatusBar,
   ActivityIndicator,
-  Alert,
   FlatList,
   Image,
   Modal,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import Text from './AppText';
+import TextInput from './AppTextInput';
+import Alert from './AppAlert';
+import DateTimePicker from './AppDatePicker';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

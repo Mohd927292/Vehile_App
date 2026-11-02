@@ -1,23 +1,15 @@
+import { uppercaseTripData } from '../../utils/uppercase';
+import Text from '../../components/AppText';
+import TextInput from '../../components/AppTextInput';
+import Alert from '../../components/AppAlert';
 import { workspaceCollection } from '../../services/workspace';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  StatusBar,
-  TouchableOpacity,
-  ScrollView,
-  TextInput,
-  Alert,
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-} from 'react-native';
+import { View, StyleSheet, StatusBar, TouchableOpacity, ScrollView, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { doc, getDoc, Timestamp } from '@react-native-firebase/firestore';
 import { tripService } from '../../config/firebase';
 import { parseTripDate } from '../../utils/tripData';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateTimePicker from '../../components/AppDatePicker';
 import { useTheme } from '../../hooks/useTheme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -59,7 +51,7 @@ const EditTrip = () => {
       );
       if (id !== request.current) return;
       if (tripDoc.exists()) {
-        const data = tripDoc.data();
+        const data = uppercaseTripData(tripDoc.data());
         setTripData({
           date: data.date || '',
           vehicleNo: data.vehicleNo || '',

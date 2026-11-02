@@ -1,6 +1,7 @@
 import { referenceCache } from '../services/referenceCache';
 import { tablePreviewCache } from '../services/tablePreviewCache';
 import { loadRecords, searchKey } from '../utils/loadRecords';
+import { uppercaseText, uppercaseTripData } from '../utils/uppercase';
 import { getApps, initializeApp } from '@react-native-firebase/app';
 import {
   getFirestore,
@@ -39,6 +40,38 @@ if (getApps().length === 0) {
 // Get Firestore and Auth instances
 const db = getFirestore();
 const authInstance = getAuth();
+
+const resolveLookupReference = async (reference, field, key, fallbackId) => {
+  const matches = await getDocs(
+    query(reference, where(field, '==', key), limit(2)),
+  );
+  // Keep the existing document ID when casing changes. Display text is not an ID.
+  const preferred =
+    matches.docs.find(item => item.id === fallbackId) || matches.docs[0];
+  return doc(reference, preferred?.id || fallbackId);
+};
+
+const resolveDriverReference = async (driverName, refs) =>
+  driverName
+    ? resolveLookupReference(
+        refs.drivers,
+        'driverKey',
+        driverName.toLowerCase(),
+        encodeURIComponent(driverName.toLowerCase()),
+      )
+    : null;
+
+const writeDriver = (transaction, reference, driverName) => {
+  if (reference)
+    transaction.set(
+      reference,
+      {
+        driverName: uppercaseText(driverName),
+        driverKey: driverName.toLowerCase(),
+      },
+      { merge: true },
+    );
+};
 
 const resolvePartyLocations = async (locations, refs) => {
   const identities = new Map();
@@ -104,14 +137,26 @@ const applySummaryChanges = async (transaction, previous, next, refs) => {
       addChange(
         doc(refs.parties, id),
         delta,
-        { to: name, partyKey: partyKey(name) },
+        { to: uppercaseText(name), partyKey: partyKey(name) },
         monthDeltas,
       );
     }
   }
 
-  for (const [name, delta] of locationCountChanges(previous, next, 'from')) {
-    addChange(doc(refs.fromcustomers, encodeURIComponent(name)), delta, {
+  // Compare normalized names before computing deltas so case-only edits do not
+  // decrement one origin and increment a second document for the same place.
+  for (const [name, delta] of locationCountChanges(
+    uppercaseTripData(previous),
+    uppercaseTripData(next),
+    'from',
+  )) {
+    const reference = await resolveLookupReference(
+      refs.fromcustomers,
+      'fromlower',
+      name.toLowerCase(),
+      encodeURIComponent(name),
+    );
+    addChange(reference, delta, {
       from: name,
       fromlower: name.toLowerCase(),
     });
@@ -155,10 +200,12 @@ const applySummaryChanges = async (transaction, previous, next, refs) => {
 const tripService = {
   newTripId: () => doc(workspaceCollections().tripEntries).id,
   addTrip: async (tripData, workspaceId) => {
+    tripData = uppercaseTripData(tripData);
     const refs = workspaceCollections(assertWritableWorkspace(workspaceId));
     if (!tripData.locations?.length || tripData.locations.length > 100)
       throw new Error('Use 1–100 pairs per vehicle tab.');
     const locations = await resolvePartyLocations(tripData.locations, refs);
+    const driverRef = await resolveDriverReference(tripData.driverName, refs);
     const tripRef = tripData.clientId
       ? doc(refs.tripEntries, tripData.clientId)
       : doc(refs.tripEntries);
@@ -184,15 +231,7 @@ const tripService = {
       transaction.set(tripRef, tripEntry);
       for (const { id, ...load } of loadRecords(tripRef.id, tripEntry))
         transaction.set(doc(refs.loads, id), load);
-      if (tripData.driverName)
-        transaction.set(
-          doc(
-            refs.drivers,
-            encodeURIComponent(tripData.driverName.toLowerCase()),
-          ),
-          { driverName: tripData.driverName.toLowerCase() },
-          { merge: true },
-        );
+      writeDriver(transaction, driverRef, tripData.driverName);
       return tripRef.id;
     }).then(result => {
       referenceCache.invalidate();
@@ -210,7 +249,7 @@ const tripService = {
         throw new Error('Trip no longer exists. Refresh the list.');
       await applySummaryChanges(transaction, snapshot.data(), null, refs);
       transaction.set(doc(refs.archivedTrips, tripId), {
-        ...snapshot.data(),
+        ...uppercaseTripData(snapshot.data()),
         deletedAt: serverTimestamp(),
         deletedBy: authInstance.currentUser.uid,
       });
@@ -235,7 +274,9 @@ const tripService = {
         throw new Error('Archived trip is no longer available.');
       if (existing.exists())
         throw new Error('A trip with this ID already exists.');
-      const { deletedAt, deletedBy, ...restored } = archive.data();
+      const { deletedAt, deletedBy, ...archivedData } = archive.data();
+      const restored = uppercaseTripData(archivedData);
+      const driverRef = await resolveDriverReference(restored.driverName, refs);
       await applySummaryChanges(transaction, null, restored, refs);
       transaction.set(tripRef, {
         ...restored,
@@ -244,6 +285,7 @@ const tripService = {
       });
       for (const { id, ...load } of loadRecords(tripId, restored))
         transaction.set(doc(refs.loads, id), load);
+      writeDriver(transaction, driverRef, restored.driverName);
       transaction.delete(archiveRef);
     }).then(result => {
       referenceCache.invalidate();
@@ -266,6 +308,7 @@ const tripService = {
   },
 
   updateTrip: async (tripId, changes) => {
+    changes = uppercaseTripData(changes);
     const refs = workspaceCollections(assertWritableWorkspace());
     const resolvedChanges = changes.locations
       ? {
@@ -279,14 +322,15 @@ const tripService = {
       if (!snapshot.exists())
         throw new Error('Trip no longer exists. Refresh the list.');
       const previous = snapshot.data();
-      const next = { ...previous, ...resolvedChanges };
+      const next = uppercaseTripData({ ...previous, ...resolvedChanges });
+      const driverRef = await resolveDriverReference(next.driverName, refs);
       await applySummaryChanges(transaction, previous, next, refs);
       for (const load of loadRecords(tripId, previous))
         transaction.delete(doc(refs.loads, load.id));
       for (const { id, ...load } of loadRecords(tripId, next))
         transaction.set(doc(refs.loads, id), load);
       transaction.update(tripRef, {
-        ...resolvedChanges,
+        ...next,
         vehicleKey: vehicleKey(next.vehicleNo),
         partyKeys: [
           ...new Set(
@@ -305,6 +349,7 @@ const tripService = {
         updatedAt: serverTimestamp(),
         updatedBy: authInstance.currentUser.uid,
       });
+      writeDriver(transaction, driverRef, next.driverName);
     }).then(result => {
       referenceCache.invalidate();
       tablePreviewCache.invalidate();

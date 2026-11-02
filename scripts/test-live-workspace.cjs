@@ -30,26 +30,27 @@ function load(file){file=path.resolve(file);if(cache.has(file))return cache.get(
  fs.writeFileSync(baselineFile,JSON.stringify({uid:credentials.uid,collections:snapshots},null,2));
  const scope=load('src/services/workspace.js');scope.activateWorkspace(credentials.uid);
  const {tripService,vehicleTripService}=load('src/config/firebase.js');
- const trip={clientId:'qa-live-lifecycle',vehicleNo:'QA92TEST',driverName:'Test Driver',date:'30-09-2026',dateTimestamp:dbSDK.Timestamp.fromDate(new Date(2026,8,30)),amount:0,locations:[{from:'QA Warehouse\nGate 2',to:'QA Alpha'},{from:'QA Depot',to:'QA Beta'}]};
+ const trip={clientId:'qa-live-lifecycle',vehicleNo:'QA92TEST',driverName:'TEST DRIVER',date:'30-09-2026',dateTimestamp:dbSDK.Timestamp.fromDate(new Date(2026,8,30)),amount:0,locations:[{from:'QA WAREHOUSE\nGATE 2',to:'QA ALPHA'},{from:'QA DEPOT',to:'QA BETA'}]};
  const ownedFile=path.join(folder,'created-paths.json');
  async function remember(){const paths=[];for(const c of collections){const q=await dbSDK.getDocsFromServer(dbSDK.collection(db,root,c));for(const d of q.docs)paths.push(d.ref.path);}fs.writeFileSync(ownedFile,JSON.stringify(paths,null,2));}
  try {
  const id=await tripService.addTrip(trip);await tripService.addTrip(trip);
  assert.equal((await tripService.getTripPage()).trips.length,1);assert.equal((await tripService.getLoadPage()).trips.length,2);
- const party=(await vehicleTripService.getPartySummaries()).find(p=>p.to==='QA Alpha');
- const ownRows=(await tripService.getLoadPage({partyId:party.id})).trips;assert.equal(ownRows.length,1);assert.equal(ownRows[0].to,'QA Alpha');assert.equal(ownRows[0].from,'QA Warehouse\nGate 2');
+ const party=(await vehicleTripService.getPartySummaries()).find(p=>p.to==='QA ALPHA');
+ const ownRows=(await tripService.getLoadPage({partyId:party.id})).trips;assert.equal(ownRows.length,1);assert.equal(ownRows[0].to,'QA ALPHA');assert.equal(ownRows[0].from,'QA WAREHOUSE\nGATE 2');
  await tripService.updateTrip(id,{date:'01-10-2026',dateTimestamp:dbSDK.Timestamp.fromDate(new Date(2026,9,1)),locations:[trip.locations[0]]});
  assert.equal((await tripService.getLoadPage()).trips.length,1);assert.equal((await vehicleTripService.getVehicleSummary('QA92TEST')).monthCounts['2026-10'],1);
  assert.equal((await tripService.getLoadPage({month:'2026-09',fromDate:new Date(2026,9,1)})).trips.length,0);
  await tripService.deleteTrip(id);assert.equal((await tripService.getLoadPage()).trips.length,0);await tripService.restoreTrip(id);assert.equal((await tripService.getLoadPage()).trips.length,1);
  await assert.rejects(()=>dbSDK.getDocsFromServer(dbSDK.collection(db,'workspaces/YWwrxrYVJ1cTXx8i9dKK2RwmCN43/loads')),/permission/i);
- const {loadRecords}=load('src/utils/loadRecords.js');const batch=dbSDK.writeBatch(db);
+ const {loadRecords}=load('src/utils/loadRecords.js');let batch=dbSDK.writeBatch(db);
  for(let i=0;i<45;i++){
   const parentId=`qa-table-${i}`,record={...trip,clientId:parentId,createdAt:dbSDK.Timestamp.now(),vehicleKey:'QA92TEST',locations:[{...trip.locations[0],partyId:party.id},{...trip.locations[1],partyId:'party:qa%20beta'}],partyIds:[party.id,'party:qa%20beta'],partyKeys:['qa alpha','qa beta']};
   batch.set(dbSDK.doc(db,root,'tripEntries',parentId),record);for(const{id:loadId,...row}of loadRecords(parentId,record))batch.set(dbSDK.doc(db,root,'loads',loadId),row);
+  if((i+1)%5===0){await batch.commit();batch=dbSDK.writeBatch(db);}
  }
  batch.set(dbSDK.doc(db,root,'vehicles','QA92TEST'),{vehicleNo:'QA92TEST',loadCount:46,monthCounts:{'2026-09':45,'2026-10':1},lastTripAt:dbSDK.Timestamp.fromDate(new Date(2026,9,1))});
- for(const[name,count]of[['QA Alpha',46],['QA Beta',45]]){const pid=name==='QA Alpha'?party.id:'party:qa%20beta';batch.set(dbSDK.doc(db,root,'parties',pid),{to:name,partyKey:name.toLowerCase(),loadCount:count,monthCounts:{'2026-09':45,...(name==='QA Alpha'?{'2026-10':1}:{})}});batch.set(dbSDK.doc(db,root,'customers','qa-'+name.split(' ')[1].toLowerCase()),{msName:name,msnamelower:name.toLowerCase(),phone:'',address:'QA test data'});}
+ for(const[name,count]of[['QA ALPHA',46],['QA BETA',45]]){const pid=name==='QA ALPHA'?party.id:'party:qa%20beta';batch.set(dbSDK.doc(db,root,'parties',pid),{to:name,partyKey:name.toLowerCase(),loadCount:count,monthCounts:{'2026-09':45,...(name==='QA ALPHA'?{'2026-10':1}:{})}});batch.set(dbSDK.doc(db,root,'customers','qa-'+name.split(' ')[1].toLowerCase()),{msName:name,msnamelower:name.toLowerCase(),phone:'',address:'QA test data'});}
  await batch.commit();await remember();
  const first=await tripService.getLoadPage();const second=await tripService.getLoadPage({cursor:first.cursor});const third=await tripService.getLoadPage({cursor:second.cursor});assert.equal(new Set([...first.trips,...second.trips,...third.trips].map(r=>r.id)).size,91);
  for(const sortField of ['dateTimestamp','createdAt','amount']){assert.equal((await tripService.getLoadPage({sortField,search:'warehouse'})).trips.length,40);}

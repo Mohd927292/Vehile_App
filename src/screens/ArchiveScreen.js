@@ -1,5 +1,7 @@
+import Alert from '../components/AppAlert';
+import Text from '../components/AppText';
 import React, { useCallback, useRef, useState } from 'react';
-import { StatusBar, ActivityIndicator, Alert, FlatList, Text, TouchableOpacity, View } from 'react-native';
+import { StatusBar, ActivityIndicator, FlatList, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { tripService } from '../config/firebase';
 import { useTheme } from '../hooks/useTheme';

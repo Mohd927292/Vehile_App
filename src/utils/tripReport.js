@@ -1,4 +1,5 @@
 import { escapeHtml, safeSpreadsheetText } from './tripData';
+import { uppercaseText } from './uppercase';
 
 const validAmount = value => {
   if (typeof value !== 'number' && typeof value !== 'string') return null;
@@ -16,7 +17,7 @@ export const reportAmountValue = row =>
 
 export const reportAmount = row => {
   const amount = reportAmountValue(row);
-  return amount === null ? '' : String(amount);
+  return amount === null ? '' : uppercaseText(amount);
 };
 export const reportRows = rows =>
   rows.flatMap(row =>
@@ -30,12 +31,12 @@ export const reportRows = rows =>
 export const excelRows = rows =>
   reportRows(rows).map((row, index) => ({
     SL: index + 1,
-    Date: row.date || '',
-    Vehicle: safeSpreadsheetText(row.vehicleNo),
-    Driver: safeSpreadsheetText(row.driverName),
-    From: safeSpreadsheetText(row.from),
-    To: safeSpreadsheetText(row.to),
-    Amount: reportAmountValue(row) ?? '',
+    DATE: uppercaseText(row.date),
+    VEHICLE: safeSpreadsheetText(uppercaseText(row.vehicleNo)),
+    DRIVER: safeSpreadsheetText(uppercaseText(row.driverName)),
+    FROM: safeSpreadsheetText(uppercaseText(row.from)),
+    TO: safeSpreadsheetText(uppercaseText(row.to)),
+    AMOUNT: reportAmountValue(row) ?? '',
   }));
 
 // Measure in one pass without spreading all entries into Math.max. Large
@@ -61,7 +62,7 @@ export const excelLayout = data => {
 export const reportHtml = (rows, title) => {
   const records = reportRows(rows);
   return `<!doctype html><html><head><meta charset="utf-8"><style>
-@page { size:A4; margin:20pt 20pt 32pt; @bottom-right { content: "Page " counter(page) " / " counter(pages); font:9pt Arial; color:#666; } } *{box-sizing:border-box} body{font-family:Arial,sans-serif;color:#111;margin:0;font-size:11pt}
+@page { size:A4; margin:20pt 20pt 32pt; @bottom-right { content: "PAGE " counter(page) " / " counter(pages); font:9pt Arial; color:#666; } } *{box-sizing:border-box} body{font-family:Arial,sans-serif;color:#111;margin:0;font-size:11pt}
 h1{font-size:16pt;margin:0} .top{display:flex;justify-content:space-between;align-items:center;margin:0 0 12pt}
 .card{border:.6pt solid #666;border-radius:2pt;margin-bottom:10pt;break-inside:avoid;page-break-inside:avoid}
 .header{background:#ddd;padding:8pt 12pt;border-bottom:.3pt solid #666}.date{font-size:16pt;font-weight:bold}
@@ -69,8 +70,8 @@ h1{font-size:16pt;margin:0} .top{display:flex;justify-content:space-between;alig
 .amount{font-size:12pt;margin-top:4pt}.cell{padding:6pt 8pt}.label{color:#666;font-weight:bold;font-size:9pt;margin-bottom:2pt}
 .value{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.35}.note{font-size:9pt;color:#666} .card.long{break-inside:auto;page-break-inside:auto}
 </style></head><body><div class="top"><h1>${escapeHtml(
-    title,
-  )}</h1><span>Total rows: ${records.length}</span></div>
+    uppercaseText(title),
+  )}</h1><span>TOTAL ROWS: ${records.length}</span></div>
 ${records
   .map(
     (row, index) =>
@@ -78,22 +79,22 @@ ${records
         (row.from + row.to).length > 1800 ? 'long' : ''
       }"><div class="header"><div class="date"><span class="sl">SL ${
         index + 1
-      }</span>${escapeHtml(row.date)}</div>${
+      }</span>${escapeHtml(uppercaseText(row.date))}</div>${
         reportAmountValue(row) === null
           ? ''
-          : `<div class="amount">Amount: ₹ ${escapeHtml(
+          : `<div class="amount">AMOUNT: ₹ ${escapeHtml(
               reportAmount(row),
             )}</div>`
       }</div>${[
-        ['Driver', row.driverName],
-        ['Vehicle', row.vehicleNo],
-        ['From', row.from],
-        ['To', row.to],
+        ['DRIVER', row.driverName],
+        ['VEHICLE', row.vehicleNo],
+        ['FROM', row.from],
+        ['TO', row.to],
       ]
         .map(
           ([label, value]) =>
             `<div class="cell"><div class="label">${label}</div><div class="value">${escapeHtml(
-              value,
+              uppercaseText(value),
             )}</div></div>`,
         )
         .join('')}</section>`,

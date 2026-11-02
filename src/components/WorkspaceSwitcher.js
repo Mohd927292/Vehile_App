@@ -1,5 +1,7 @@
+import Text from './AppText';
+import TextInput from './AppTextInput';
 import React, { useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, FlatList, Modal, TouchableOpacity, View } from 'react-native';
 import { collection, getDocsFromServer as getDocs, getFirestore } from '@react-native-firebase/firestore';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useTheme } from '../hooks/useTheme';

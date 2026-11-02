@@ -1,3 +1,4 @@
+import { uppercaseText } from '../utils/uppercaseText';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getAuth } from '@react-native-firebase/auth';
 import { workspaceCollection, getWorkspaceId } from './workspace';
@@ -45,7 +46,7 @@ const suggestionLookup = async (
         );
         return snapshot.docs.map(doc => ({
           id: doc.id,
-          label: String(doc.data()[display] || ''),
+          label: uppercaseText(String(doc.data()[display] || '')),
           key: String(doc.data()[field] || ''),
         }));
       },
@@ -69,7 +70,7 @@ const suggestionLookup = async (
 export const getVehicleSuggestions = text =>
   suggestionLookup('vehicles', 'vehicleNo', 'vehicleNo', text, true);
 export const getDriverSuggestions = text =>
-  suggestionLookup('drivers', 'driverName', 'driverName', text);
+  suggestionLookup('drivers', 'driverKey', 'driverName', text);
 export const getFromLocationSuggestions = text =>
   suggestionLookup('fromcustomers', 'fromlower', 'from', text);
 export const getCustomerSuggestions = text =>

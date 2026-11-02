@@ -1,7 +1,18 @@
 import 'react-native-gesture-handler';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
-import { NavigationContainer } from '@react-navigation/native';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { ActivityIndicator, Pressable, View } from 'react-native';
+import Text from './src/components/AppText';
+import {
+  DarkTheme,
+  DefaultTheme,
+  NavigationContainer,
+} from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import {
@@ -10,7 +21,13 @@ import {
   FirebaseAuthTypes,
   signOut,
 } from '@react-native-firebase/auth';
-import { doc, getDoc, getFirestore, setDoc, serverTimestamp } from '@react-native-firebase/firestore';
+import {
+  doc,
+  getDoc,
+  getFirestore,
+  setDoc,
+  serverTimestamp,
+} from '@react-native-firebase/firestore';
 import { WorkspaceContext } from './src/context/WorkspaceContext';
 import { activateWorkspace, LEGACY_WORKSPACE } from './src/services/workspace';
 import { ThemeProvider } from './src/theme/ThemeContext';
@@ -35,35 +52,96 @@ const Stack = createNativeStackNavigator();
 type Workspace = { id: string; displayName: string; email: string };
 type Member = Workspace & { active: boolean; role: 'admin' | 'user' };
 
-function AccessScreen({ retry, failed }: { retry: () => void; failed: boolean }) {
+function AccessScreen({
+  retry,
+  failed,
+}: {
+  retry: () => void;
+  failed: boolean;
+}) {
   const { colors } = useTheme();
   return (
-    <View style={{ flex: 1, justifyContent: 'center', padding: 28, backgroundColor: colors.background }}>
+    <View
+      style={{
+        flex: 1,
+        justifyContent: 'center',
+        padding: 28,
+        backgroundColor: colors.background,
+      }}
+    >
       <Text style={{ fontSize: 24, fontWeight: '700', color: colors.text }}>
         {failed ? 'Unable to check access' : 'Access is restricted'}
       </Text>
-      <Text style={{ marginTop: 12, fontSize: 16, lineHeight: 24, color: colors.textSecondary }}>
+      <Text
+        style={{
+          marginTop: 12,
+          fontSize: 16,
+          lineHeight: 24,
+          color: colors.textSecondary,
+        }}
+      >
         {failed
           ? 'Check your connection and try again.'
           : 'This account is not approved for TripTrack. Ask the project administrator to grant access.'}
       </Text>
-      <Pressable onPress={retry} style={{ marginTop: 28, padding: 16, borderRadius: 12, backgroundColor: colors.primary }} accessibilityRole="button">
-        <Text style={{ color: '#fff', fontWeight: '700', textAlign: 'center' }}>Try again</Text>
+      <Pressable
+        onPress={retry}
+        style={{
+          marginTop: 28,
+          padding: 16,
+          borderRadius: 12,
+          backgroundColor: colors.primary,
+        }}
+        accessibilityRole="button"
+      >
+        <Text style={{ color: '#fff', fontWeight: '700', textAlign: 'center' }}>
+          Try again
+        </Text>
       </Pressable>
-      <Pressable onPress={() => signOut(getAuth())} style={{ marginTop: 12, padding: 16 }} accessibilityRole="button">
-        <Text style={{ color: colors.primary, fontWeight: '700', textAlign: 'center' }}>Sign out</Text>
+      <Pressable
+        onPress={() => signOut(getAuth())}
+        style={{ marginTop: 12, padding: 16 }}
+        accessibilityRole="button"
+      >
+        <Text
+          style={{
+            color: colors.primary,
+            fontWeight: '700',
+            textAlign: 'center',
+          }}
+        >
+          Sign out
+        </Text>
       </Pressable>
     </View>
   );
 }
 
-function App() {
+function AppSession() {
+  const { colors, isDark, ready: themeReady } = useTheme();
   const [initializing, setInitializing] = useState(true);
   const [user, setUser] = useState<FirebaseAuthTypes.User | null>(null);
   const [member, setMember] = useState<Member | null>(null);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
-  const [access, setAccess] = useState<'checking' | 'allowed' | 'denied' | 'error' | 'signedOut'>('checking');
+  const [access, setAccess] = useState<
+    'checking' | 'allowed' | 'denied' | 'error' | 'signedOut'
+  >('checking');
   const accessRequest = useRef(0);
+  const navigationTheme = useMemo(
+    () => ({
+      ...(isDark ? DarkTheme : DefaultTheme),
+      colors: {
+        ...(isDark ? DarkTheme : DefaultTheme).colors,
+        primary: colors.primary,
+        background: colors.background,
+        card: colors.surface,
+        text: colors.text,
+        border: colors.border,
+        notification: colors.danger,
+      },
+    }),
+    [colors, isDark],
+  );
 
   const checkAccess = useCallback(async (nextUser: FirebaseAuthTypes.User) => {
     const request = ++accessRequest.current;
@@ -73,7 +151,14 @@ function App() {
       const membership = await getDoc(reference);
       let profile = membership.data();
       if (!membership.exists()) {
-        profile = { email: nextUser.email, displayName: nextUser.displayName || nextUser.email?.split('@')[0] || 'User', role: 'user', active: true, createdAt: serverTimestamp() };
+        profile = {
+          email: nextUser.email,
+          displayName:
+            nextUser.displayName || nextUser.email?.split('@')[0] || 'User',
+          role: 'user',
+          active: true,
+          createdAt: serverTimestamp(),
+        };
         await setDoc(reference, profile);
       }
       if (request === accessRequest.current) {
@@ -89,6 +174,7 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const pendingRequest = accessRequest;
     const unsubscribe = onAuthStateChanged(getAuth(), nextUser => {
       setUser(nextUser);
       if (nextUser) {
@@ -102,34 +188,78 @@ function App() {
       }
       setInitializing(false);
     });
-    return () => unsubscribe();
+    return () => {
+      pendingRequest.current++;
+      unsubscribe();
+    };
   }, [checkAccess]);
 
-  const switchWorkspace = useCallback((target: Workspace) => {
-    if (!member || (member.role !== 'admin' && target.id !== member.id)) return;
-    activateWorkspace(target.id);
-    setWorkspace(target);
-  }, [member]);
+  const switchWorkspace = useCallback(
+    (target: Workspace) => {
+      if (!member || (member.role !== 'admin' && target.id !== member.id))
+        return;
+      activateWorkspace(target.id);
+      setWorkspace(target);
+    },
+    [member],
+  );
 
-  if (initializing || access === 'checking') {
-    return <ThemeProvider><View style={{ flex: 1, justifyContent: 'center' }}><ActivityIndicator size="large" /></View></ThemeProvider>;
+  if (!themeReady || initializing || access === 'checking') {
+    return (
+      <GestureHandlerRootView
+        style={{ flex: 1, backgroundColor: colors.background }}
+      >
+        <View
+          style={{
+            flex: 1,
+            justifyContent: 'center',
+            backgroundColor: colors.background,
+          }}
+        >
+          <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+      </GestureHandlerRootView>
+    );
   }
 
   if (user && access !== 'allowed') {
-    return <ThemeProvider><AccessScreen failed={access === 'error'} retry={() => void checkAccess(user)} /></ThemeProvider>;
+    return (
+      <GestureHandlerRootView
+        style={{ flex: 1, backgroundColor: colors.background }}
+      >
+        <AccessScreen
+          failed={access === 'error'}
+          retry={() => void checkAccess(user)}
+        />
+      </GestureHandlerRootView>
+    );
   }
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <ThemeProvider>
-        <WorkspaceContext.Provider value={{ user, member, workspace, switchWorkspace, isAdmin: member?.role === 'admin', readOnly: workspace?.id === LEGACY_WORKSPACE }}>
-        <NavigationContainer key={`${user?.uid || 'signed-out'}:${workspace?.id || ''}`}>
-          <Stack.Navigator 
-            screenOptions={{ 
+    <GestureHandlerRootView
+      style={{ flex: 1, backgroundColor: colors.background }}
+    >
+      <WorkspaceContext.Provider
+        value={{
+          user,
+          member,
+          workspace,
+          switchWorkspace,
+          isAdmin: member?.role === 'admin',
+          readOnly: workspace?.id === LEGACY_WORKSPACE,
+        }}
+      >
+        <NavigationContainer
+          key={`${user?.uid || 'signed-out'}:${workspace?.id || ''}`}
+          theme={navigationTheme}
+        >
+          <Stack.Navigator
+            screenOptions={{
               headerShown: false,
               gestureEnabled: true,
               fullScreenGestureEnabled: true,
-              animation: 'slide_from_right'
+              animation: 'slide_from_right',
+              contentStyle: { backgroundColor: colors.background },
             }}
           >
             {user ? (
@@ -137,10 +267,16 @@ function App() {
                 <Stack.Screen name="Home" component={HomeScreen} />
                 <Stack.Screen name="TripEntry" component={TripEntryScreen} />
                 <Stack.Screen name="VehicleList" component={VehicleList} />
-                <Stack.Screen name="VehicleDetails" component={Vehicle_list_Screen} />
+                <Stack.Screen
+                  name="VehicleDetails"
+                  component={Vehicle_list_Screen}
+                />
                 <Stack.Screen name="PartyList" component={PartyListScreen} />
                 <Stack.Screen name="PartyMonths" component={PartyMonthScreen} />
-                <Stack.Screen name="PartyDetails" component={PartyList_Details_Screen} />
+                <Stack.Screen
+                  name="PartyDetails"
+                  component={PartyList_Details_Screen}
+                />
                 <Stack.Screen name="TripList" component={TripList} />
                 <Stack.Screen name="EditTrip" component={EditTrip} />
                 <Stack.Screen name="AddCustomer" component={AddCustomer} />
@@ -153,9 +289,18 @@ function App() {
             )}
           </Stack.Navigator>
         </NavigationContainer>
-        </WorkspaceContext.Provider>
-      </ThemeProvider>
+      </WorkspaceContext.Provider>
     </GestureHandlerRootView>
+  );
+}
+
+// Keep the provider mounted across authentication/access transitions so a saved
+// dark theme is not replaced by the system default while it reloads.
+function App() {
+  return (
+    <ThemeProvider>
+      <AppSession />
+    </ThemeProvider>
   );
 }
 

@@ -1,5 +1,7 @@
+import Alert from '../components/AppAlert';
+import Text from '../components/AppText';
 import React from 'react';
-import { StatusBar, Alert, View, Text, TouchableOpacity, StyleSheet, ScrollView, useWindowDimensions } from 'react-native';
+import { StatusBar, View, TouchableOpacity, StyleSheet, ScrollView, useWindowDimensions } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { getAuth, signOut } from '@react-native-firebase/auth';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';

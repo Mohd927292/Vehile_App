@@ -1,22 +1,13 @@
+import { uppercaseBusinessRecord } from '../../utils/uppercase';
+import Text from '../../components/AppText';
+import Alert from '../../components/AppAlert';
+import { TextInput, Button, Appbar } from '../../components/AppPaper';
 import { referenceCache } from '../../services/referenceCache';
 import { workspaceCollection, assertWritableWorkspace } from '../../services/workspace';
 import React, { useMemo, useRef, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-} from 'react-native';
+import { View, StyleSheet, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
 
-import {
-  TextInput,
-  Button,
-  Appbar,
-  Provider as PaperProvider,
-} from 'react-native-paper';
+import { Provider as PaperProvider } from 'react-native-paper';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { doc, updateDoc, serverTimestamp, getDocs, query, where, limit } from '@react-native-firebase/firestore';
 import { useTheme } from '../../hooks/useTheme';
@@ -35,7 +26,7 @@ const EditCustomer = () => {
   const {colors} = useTheme();
   
 
-  const initialCustomerData = useMemo(() => ({
+  const initialCustomerData = useMemo(() => uppercaseBusinessRecord({
     msName: customer?.msName || '',
     msnamelower: customer?.msnamelower || (customer?.msName ? customer.msName.toLowerCase() : ''),
     address1: customer?.address1 || '',
@@ -51,7 +42,7 @@ const EditCustomer = () => {
   const handleInputChange = (field, value) => {
     setCustomerData(prev => ({
       ...prev,
-      [field]: value,
+      [field]: value.toUpperCase(),
     }));
   };
 
@@ -74,7 +65,7 @@ const EditCustomer = () => {
       savingRef.current = true;
       setIsSaving(true);
       const workspaceId = assertWritableWorkspace();
-      const name = normalizeCustomerName(customerData.msName);
+      const name = normalizeCustomerName(customerData.msName).toUpperCase();
       const customersRef = workspaceCollection('customers', workspaceId);
       const existing = await getDocs(query(customersRef, where('msnamelower', '==', name.toLowerCase()), limit(2)));
       if (existing.docs.some(snapshot => snapshot.id !== customer.id)) {
@@ -98,7 +89,7 @@ const EditCustomer = () => {
         }
       }
 
-      const customerDataToSave = {
+      const customerDataToSave = uppercaseBusinessRecord({
         msName: name,
         msnamelower: name.toLowerCase(),
         address1: customerData.address1.trim(),
@@ -107,7 +98,7 @@ const EditCustomer = () => {
         phoneNo: customerData.phoneNo.trim(),
         email: customerData.email?.trim() || '',
         updatedAt: serverTimestamp(),
-      };
+      });
 
       const customerDoc = doc(customersRef, customer.id);
       await updateDoc(customerDoc, customerDataToSave);

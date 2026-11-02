@@ -40,7 +40,7 @@ test('failed edit loading cannot expose an empty editable trip, and retry loads 
   expect(button('Save trip')).toBeUndefined();
   const retry = tree.root.findAllByType(TouchableOpacity).find(item => item !== button('Back'));
   await act(async () => retry.props.onPress());
-  expect(tree.root.findAllByType(TextInput).map(item => item.props.value)).toContain('Origin B');
+  expect(tree.root.findAllByType(TextInput).map(item => item.props.value)).toContain('ORIGIN B');
   expect(button('Save trip')).toBeDefined();
 });
 
@@ -49,9 +49,9 @@ test('removing a route saves the remaining pair and never writes view-only route
   tripService.updateTrip.mockResolvedValue(undefined);
   await act(async () => { tree = renderer.create(<EditTrip />); });
   await act(async () => button('Remove location 1').props.onPress());
-  expect(tree.root.findAllByType(TextInput).map(item => item.props.value)).not.toContain('Origin A');
+  expect(tree.root.findAllByType(TextInput).map(item => item.props.value)).not.toContain('ORIGIN A');
   await act(async () => button('Save trip').props.onPress());
   expect(tripService.updateTrip).toHaveBeenCalledWith('test-trip', expect.objectContaining({
-    amount: 0, locations: [{ from: 'Origin B', to: 'Party B' }],
+    amount: 0, locations: [{ from: 'ORIGIN B', to: 'PARTY B' }],
   }));
 });

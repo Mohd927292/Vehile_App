@@ -1,14 +1,7 @@
+import Text from '../../components/AppText';
+import TextInput from '../../components/AppTextInput';
 import React, { useState, useCallback, useMemo, useRef } from 'react';
-import {
-  StatusBar,
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  FlatList,
-  ActivityIndicator,
-  TextInput,
-} from 'react-native';
+import { StatusBar, View, TouchableOpacity, StyleSheet, FlatList, ActivityIndicator } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { vehicleTripService } from '../../config/firebase';

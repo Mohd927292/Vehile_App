@@ -1,5 +1,6 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
+import { Portal } from 'react-native-paper';
 import { Keyboard, FlatList, TextInput, TouchableOpacity } from 'react-native';
 import AutoSuggestInput, {
   suggestionPlacement,
@@ -134,13 +135,13 @@ test('choosing a suggestion does not validate the incomplete typed prefix', asyn
   await focus();
   const choice = tree.root
     .findAllByType(TouchableOpacity)
-    .find(node => node.props.accessibilityLabel === 'Use Alpha');
+    .find(node => node.props.accessibilityLabel === 'Use ALPHA');
   await act(async () => {
     choice.props.onPressIn();
     choice.props.onPress();
   });
   await act(async () => jest.advanceTimersByTime(200));
-  expect(onSuggestionSelect).toHaveBeenCalledWith({ id: 'a', label: 'Alpha' });
+  expect(onSuggestionSelect).toHaveBeenCalledWith({ id: 'a', label: 'ALPHA' });
   expect(onBlur).not.toHaveBeenCalled();
   expect(tree.root.findAllByType(FlatList)).toHaveLength(0);
 });
@@ -187,4 +188,49 @@ test('position accounts for safe area, narrow screen and fully hidden field', ()
       20,
     ),
   ).toBeNull();
+});
+
+test('typing preserves the portal and matching choices while refreshing, and removes nonmatching choices immediately', async () => {
+  let complete;
+  const fetch = jest
+    .fn()
+    .mockResolvedValueOnce([
+      { id: 'a', label: 'Alpha' },
+      { id: 'b', label: 'Alpine' },
+    ])
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          complete = resolve;
+        }),
+    );
+  await render({ getSuggestions: fetch });
+  await focus();
+  const portal = tree.root.findByType(Portal);
+  await act(async () => {
+    tree.root.findByType(TextInput).props.onChangeText('ALPH');
+    tree.update(
+      <AutoSuggestInput {...base} value="ALPH" getSuggestions={fetch} />,
+    );
+  });
+  expect(tree.root.findByType(Portal)).toBe(portal);
+  expect(tree.root.findByType(FlatList).props.data.map(row => row.id)).toEqual([
+    'a',
+  ]);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await act(async () => jest.advanceTimersByTime(180));
+  expect(fetch).toHaveBeenLastCalledWith('ALPH');
+  expect(tree.root.findByType(FlatList).props.data.map(row => row.id)).toEqual([
+    'a',
+  ]);
+  await act(async () => complete([{ id: 'a', label: 'Alpha' }]));
+  expect(tree.root.findByType(Portal)).toBe(portal);
+  await act(async () => {
+    tree.root.findByType(TextInput).props.onChangeText('Z');
+    tree.update(
+      <AutoSuggestInput {...base} value="Z" getSuggestions={fetch} />,
+    );
+  });
+  expect(tree.root.findAllByType(FlatList)).toHaveLength(0);
+  expect(tree.root.findByType(Portal)).toBe(portal);
 });

@@ -1,33 +1,13 @@
+import { uppercaseTripData } from '../../utils/uppercase';
+import Alert from '../../components/AppAlert';
+import { TextInput, Button, Title, Appbar, Dialog, Paragraph } from '../../components/AppPaper';
 import { workspaceCollection, getWorkspaceId } from '../../services/workspace';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import {
-  StatusBar,
-  View,
-  StyleSheet,
-  Alert,
-  ScrollView,
-  Platform,
-  KeyboardAvoidingView,
-  Keyboard,
-  AppState,
-  TouchableOpacity,
-} from 'react-native';
+import { StatusBar, View, StyleSheet, ScrollView, Platform, KeyboardAvoidingView, Keyboard, AppState, TouchableOpacity } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation } from '@react-navigation/native';
-import {
-  TextInput,
-  Button,
-  Card,
-  Title,
-  Appbar,
-  Provider as PaperProvider,
-  MD3LightTheme,
-  MD3DarkTheme,
-  Dialog,
-  Portal,
-  Paragraph,
-} from 'react-native-paper';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import { Card, Provider as PaperProvider, MD3LightTheme, MD3DarkTheme, Portal } from 'react-native-paper';
+import DateTimePicker from '../../components/AppDatePicker';
 
 import { auth, tripService } from '../../config/firebase';
 import AutoSuggestInput from '../../components/AutoSuggestInput';
@@ -48,11 +28,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '../../hooks/useTheme';
 import { createDraftWriter } from '../../utils/draftWriter';
 
+const uppercaseDraft = data => ({ ...data, trips: (data.trips || []).map(uppercaseTripData) });
+
 const draftKey = scope => `tripEntryDraft:${scope}`;
 
 export const saveDraft = async (data, workspaceId) => {
   try {
-    await AsyncStorage.setItem(draftKey(workspaceId), JSON.stringify(data));
+    await AsyncStorage.setItem(draftKey(workspaceId), JSON.stringify(uppercaseDraft(data)));
   } catch (e) {
     console.warn('Failed to save trip draft:', e);
     throw e;
@@ -66,7 +48,7 @@ export const loadDraft = async workspaceId => {
     if (!value && actor === owner)
       value = await AsyncStorage.getItem(draftKey(actor));
     if (value) {
-      return JSON.parse(value);
+      return uppercaseDraft(JSON.parse(value));
     }
   } catch (e) {
     console.warn('Failed to load trip draft:', e);

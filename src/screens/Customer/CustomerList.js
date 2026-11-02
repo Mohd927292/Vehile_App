@@ -1,16 +1,7 @@
+import Text from '../../components/AppText';
+import TextInput from '../../components/AppTextInput';
 import React, { useState, useCallback, useMemo, useRef } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  Pressable,
-  StyleSheet,
-  FlatList,
-  ActivityIndicator,
-  TextInput,
-  Modal,
-  StatusBar,
-} from 'react-native';
+import { View, TouchableOpacity, Pressable, StyleSheet, FlatList, ActivityIndicator, Modal, StatusBar } from 'react-native';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { customerService } from '../../config/firebase';
 import { useTheme } from '../../hooks/useTheme';

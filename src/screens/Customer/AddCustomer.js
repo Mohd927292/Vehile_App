@@ -1,21 +1,12 @@
+import { uppercaseBusinessRecord } from '../../utils/uppercase';
+import Text from '../../components/AppText';
+import Alert from '../../components/AppAlert';
+import { TextInput, Button, Appbar } from '../../components/AppPaper';
 import { referenceCache } from '../../services/referenceCache';
 import { workspaceCollection, assertWritableWorkspace } from '../../services/workspace';
 import React, { useRef, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-} from 'react-native';
-import {
-  TextInput,
-  Button,
-  Appbar,
-  Provider as PaperProvider,
-} from 'react-native-paper';
+import { View, StyleSheet, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
+import { Provider as PaperProvider } from 'react-native-paper';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { addDoc, serverTimestamp, query, where, limit, getDocs } from '@react-native-firebase/firestore';
 import { useTheme } from '../../hooks/useTheme';
@@ -30,7 +21,7 @@ const AddCustomer = () => {
   const insets = useSafeAreaInsets();
   const savingRef = useRef(false);
   const { colors } = useTheme();
-  const prefilledName = route.params?.customerName || '';
+  const prefilledName = (route.params?.customerName || '').toUpperCase();
   const [customerData, setCustomerData] = useState({
     msName: prefilledName,
     msnamelower: prefilledName.toLowerCase(),
@@ -44,7 +35,7 @@ const AddCustomer = () => {
   const handleInputChange = (field, value) => {
     setCustomerData(prev => ({
       ...prev,
-      [field]: value,
+      [field]: value.toUpperCase(),
     }));
   };
 
@@ -64,7 +55,7 @@ const AddCustomer = () => {
       savingRef.current = true;
       setIsSaving(true);
       assertWritableWorkspace();
-      const name = normalizeCustomerName(customerData.msName);
+      const name = normalizeCustomerName(customerData.msName).toUpperCase();
       const customersRef = workspaceCollection('customers');
       const existing = await getDocs(query(customersRef, where('msnamelower', '==', name.toLowerCase()), limit(1)));
       if (!existing.empty) {
@@ -73,7 +64,7 @@ const AddCustomer = () => {
       }
       
       // Save customer data to Firestore
-      const customerDataToSave = {
+      const customerDataToSave = uppercaseBusinessRecord({
         msName: name,
         msnamelower: name.toLowerCase(),
         address1: customerData.address1.trim(),
@@ -83,7 +74,7 @@ const AddCustomer = () => {
         email: customerData.email?.trim() || '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      };
+      });
       
       await addDoc(customersRef, customerDataToSave);
       referenceCache.invalidate();
