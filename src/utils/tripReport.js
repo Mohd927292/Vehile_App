@@ -67,7 +67,7 @@ h1{font-size:16pt;margin:0} .top{display:flex;justify-content:space-between;alig
 .card{border:.6pt solid #666;border-radius:2pt;margin-bottom:10pt;break-inside:avoid;page-break-inside:avoid}
 .header{background:#ddd;padding:8pt 12pt;border-bottom:.3pt solid #666}.date{font-size:16pt;font-weight:bold}
 .sl{display:inline-block;border:.3pt solid #666;background:white;padding:4pt;font-size:10pt;margin-right:10pt}
-.amount{font-size:12pt;margin-top:4pt}.cell{padding:6pt 8pt}.label{color:#666;font-weight:bold;font-size:9pt;margin-bottom:2pt}
+.amount{font-size:12pt;margin-top:4pt}.cell{padding:6pt 8pt}.cell+.cell{border-top:.5pt solid #888}.label{color:#666;font-weight:bold;font-size:9pt;margin-bottom:2pt}
 .value{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.35}.note{font-size:9pt;color:#666} .card.long{break-inside:auto;page-break-inside:auto}
 </style></head><body><div class="top"><h1>${escapeHtml(
     uppercaseText(title),

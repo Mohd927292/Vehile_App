@@ -42,7 +42,8 @@ const imageIcons = {
 export default function TripTable({ title, vehicleNo, partyId, month }) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
+  const gridColor = isDark ? '#60666F' : '#C6CDD4';
   const { readOnly, user } = useWorkspace();
   const scope = useRef(getWorkspaceId()).current;
   const [busy, setBusy] = useState(false),
@@ -288,6 +289,7 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
         pageNumber={pageNumber}
         widths={widths}
         colors={colors}
+        gridColor={gridColor}
         readOnly={readOnly}
         disabled={unavailable}
         toggle={toggle}
@@ -300,6 +302,7 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
       pageNumber,
       widths,
       colors,
+      gridColor,
       readOnly,
       unavailable,
       toggle,
@@ -487,7 +490,8 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
           <View
             style={[
               styles.row,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              styles.gridHeader,
+              { backgroundColor: colors.surface, borderColor: gridColor },
             ]}
           >
             {[
@@ -500,19 +504,24 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
               'Amount',
               'Actions',
             ].map((label, index) => (
-              <Text
+              <View
                 key={label}
                 style={[
                   styles.cell,
-                  {
-                    width: widths[index],
-                    fontWeight: '700',
-                    color: colors.text,
-                  },
+                  index === 0 && styles.firstCell,
+                  { width: widths[index], borderColor: gridColor },
                 ]}
               >
-                {label}
-              </Text>
+                <Text
+                  style={[
+                    styles.cellText,
+                    styles.columnLabel,
+                    { color: colors.text },
+                  ]}
+                >
+                  {label}
+                </Text>
+              </View>
             ))}
           </View>
           <FlatList
@@ -675,12 +684,16 @@ const TripTableRow = React.memo(function TripTableRow({
   pageNumber,
   widths,
   colors,
+  gridColor,
   readOnly,
   disabled,
   toggle,
   edit,
   remove,
 }) {
+  const textColor = /\bNO LOAD\b/i.test(item.to || '')
+    ? '#c2410c'
+    : colors.text;
   return (
     <TouchableOpacity
       accessibilityRole="checkbox"
@@ -696,7 +709,7 @@ const TripTableRow = React.memo(function TripTableRow({
             : index % 2
             ? colors.background
             : colors.surface,
-          borderColor: colors.border,
+          borderColor: gridColor,
         },
       ]}
     >
@@ -709,22 +722,24 @@ const TripTableRow = React.memo(function TripTableRow({
         item.to,
         reportAmount(item),
       ].map((text, column) => (
-        <Text
+        <View
           key={column}
           style={[
             styles.cell,
-            {
-              width: widths[column],
-              color: /\bNO LOAD\b/i.test(item.to || '')
-                ? '#c2410c'
-                : colors.text,
-            },
+            column === 0 && styles.firstCell,
+            { width: widths[column], borderColor: gridColor },
           ]}
         >
-          {text}
-        </Text>
+          <Text style={[styles.cellText, { color: textColor }]}>{text}</Text>
+        </View>
       ))}
-      <View style={{ width: 100, flexDirection: 'row' }}>
+      <View
+        style={[
+          styles.cell,
+          styles.actionCell,
+          { width: widths[widths.length - 1], borderColor: gridColor },
+        ]}
+      >
         {!readOnly && (
           <>
             <TouchableOpacity
@@ -778,16 +793,27 @@ const styles = StyleSheet.create({
   },
   row: {
     flexDirection: 'row',
-    alignItems: 'center',
     borderBottomWidth: 1,
     minHeight: 52,
   },
+  gridHeader: { borderTopWidth: 1 },
   cell: {
+    borderRightWidth: 1,
+    justifyContent: 'center',
+  },
+  firstCell: { borderLeftWidth: 1 },
+  actionCell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
+  cellText: {
     paddingHorizontal: 12,
     paddingVertical: 12,
     fontSize: 13,
     lineHeight: 20,
   },
+  columnLabel: { fontWeight: '700' },
   chip: { paddingVertical: 12, paddingHorizontal: 8 },
   overlay: {
     flex: 1,
