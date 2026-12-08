@@ -9,9 +9,10 @@
 
 # Add any project specific keep options here:
 
-# PDFBox's optional JPEG 2000 decoder is not used by our generated text reports.
+# Trip reports contain text and vector graphics. PDFBox's JPEG 2000 codecs are optional.
 # https://github.com/TomRoush/PdfBox-Android#optional-dependencies
 -dontwarn com.gemalto.jp2.JP2Decoder
+-dontwarn com.gemalto.jp2.JP2Encoder
 
 # The screen restoration factory identifies its own fragments by package name.
 -keepnames class com.swmansion.rnscreens.** extends androidx.fragment.app.Fragment

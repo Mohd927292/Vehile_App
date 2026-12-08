@@ -1,4 +1,5 @@
 import RNFS from 'react-native-fs';
+import { NativeModules, Platform } from 'react-native';
 import Share from 'react-native-share';
 import { generatePDF } from 'react-native-html-to-pdf';
 import { writeWrappedWorkbook } from '../utils/spreadsheetWorkbook';
@@ -12,8 +13,16 @@ export async function exportTripReport(rows, title, format) {
     .slice(0, 60)}_${Date.now()}`;
   let filePath;
   if (format === 'pdf') {
+    let fonts;
+    if (Platform.OS === 'android') {
+      const [regular, bold] = await Promise.all([
+        RNFS.readFileAssets('report-fonts/NotoSans-Regular.ttf', 'base64'),
+        RNFS.readFileAssets('report-fonts/NotoSans-Bold.ttf', 'base64'),
+      ]);
+      fonts = { regular, bold };
+    }
     const result = await generatePDF({
-      html: reportHtml(rows, title),
+      html: reportHtml(rows, title, fonts),
       fileName: filename,
       width: 595,
       height: 842,
@@ -21,6 +30,9 @@ export async function exportTripReport(rows, title, format) {
     });
     filePath = result.filePath;
     if (!filePath) throw new Error('PDF GENERATION DID NOT RETURN A FILE.');
+    if (Platform.OS === 'android') {
+      await NativeModules.ReportPdf.groupText(filePath.replace(/^file:\/\//, ''));
+    }
     // Android sharing grants access only to the app cache, not external files.
     const sharedPath = `${RNFS.CachesDirectoryPath}/${filename}.pdf`;
     if (filePath.replace(/^file:\/\//, '') !== sharedPath) {

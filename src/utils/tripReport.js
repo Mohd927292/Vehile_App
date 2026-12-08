@@ -59,10 +59,25 @@ export const excelLayout = data => {
   return { columns, rows };
 };
 
-export const reportHtml = (rows, title) => {
+export const reportHtml = (rows, title, fonts) => {
   const records = reportRows(rows);
+  // Static TrueType faces let Android print Unicode-mapped text. Some system
+  // variable fonts are printed as individually positioned Type 3 glyphs.
+  const fontFamily = fonts ? 'TripReport,Arial,sans-serif' : 'Arial,sans-serif';
+  const fontFaces = fonts
+    ? [
+        ['regular', 400],
+        ['bold', 700],
+      ]
+        .map(
+          ([key, weight]) =>
+            `@font-face{font-family:TripReport;font-weight:${weight};src:url(data:font/ttf;base64,${fonts[key]}) format('truetype')}`,
+        )
+        .join('\n')
+    : '';
   return `<!doctype html><html><head><meta charset="utf-8"><style>
-@page { size:A4; margin:20pt 20pt 32pt; @bottom-right { content: "PAGE " counter(page) " / " counter(pages); font:9pt Arial; color:#666; } } *{box-sizing:border-box} body{font-family:Arial,sans-serif;color:#111;margin:0;font-size:11pt}
+${fontFaces}
+@page { size:A4; margin:32pt 20pt 20pt; @top-left { content: "PAGE " counter(page) " / " counter(pages); font:9pt ${fontFamily}; color:#666; } } *{box-sizing:border-box} body{font-family:${fontFamily};color:#111;margin:0;font-size:11pt}
 h1{font-size:16pt;margin:0} .top{display:flex;justify-content:space-between;align-items:center;margin:0 0 12pt}
 .card{border:.6pt solid #666;border-radius:2pt;margin-bottom:10pt;break-inside:avoid;page-break-inside:avoid}
 .header{background:#ddd;padding:8pt 12pt;border-bottom:.3pt solid #666}.date{font-size:16pt;font-weight:bold}

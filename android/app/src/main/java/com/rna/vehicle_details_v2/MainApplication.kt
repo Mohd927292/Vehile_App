@@ -15,8 +15,7 @@ class MainApplication : Application(), ReactApplication {
       useDevSupport = BuildConfig.BUILD_TYPE == "debug",
       packageList =
         PackageList(this).packages.apply {
-          // Packages that cannot be autolinked yet can be added manually here, for example:
-          // add(MyReactNativePackage())
+          add(ReportPdfPackage())
         },
     )
   }

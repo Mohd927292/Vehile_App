@@ -14,6 +14,21 @@ const record = {
   to: 'Test Party',
 };
 
+test('PDF text starts at the left page margin and uses the supplied static fonts', () => {
+  // A right-aligned folio made PDFium split a repeated route into letters on
+  // some pages. Check the margin box as well as the actual visible strings.
+  const rows = Array.from({ length: 26 }, () => ({
+    ...record,
+    from: 'DEPOT TO GATE\nDEPOT TO GATE SET',
+  }));
+  const html = reportHtml(rows, 'History', { regular: 'AAAA', bold: 'BBBB' });
+  expect(html).toMatch(/@top-left\s*\{\s*content: "PAGE " counter\(page\)/);
+  expect(html).toContain('font-family:TripReport,Arial,sans-serif');
+  expect(html).toContain('base64,AAAA');
+  expect(html).toContain('base64,BBBB');
+  expect(html.match(/DEPOT TO GATE/g)).toHaveLength(52);
+});
+
 test('a shared vehicle amount is shown on each pair without changing stored pair amounts', () => {
   const rows = loadRecords('test', {
     ...record,
