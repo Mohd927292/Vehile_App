@@ -1,29 +1,27 @@
-import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-} from 'react-native';
-import {
-  TextInput,
-  Button,
-  Appbar,
-  Provider as PaperProvider,
-} from 'react-native-paper';
+import { uppercaseBusinessRecord } from '../../utils/uppercase';
+import Text from '../../components/AppText';
+import Alert from '../../components/AppAlert';
+import { TextInput, Button, Appbar } from '../../components/AppPaper';
+import { referenceCache } from '../../services/referenceCache';
+import { workspaceCollection, assertWritableWorkspace } from '../../services/workspace';
+import React, { useRef, useState } from 'react';
+import { View, StyleSheet, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
+import { Provider as PaperProvider } from 'react-native-paper';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { db } from '../../config/firebase';
-import { collection, addDoc, serverTimestamp } from '@react-native-firebase/firestore';
+import { addDoc, serverTimestamp, query, where, limit, getDocs } from '@react-native-firebase/firestore';
 import { useTheme } from '../../hooks/useTheme';
+import { usePaperTheme } from '../../hooks/usePaperTheme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { normalizeCustomerName, validateCustomerInput } from '../../utils/customerValidation';
 
 const AddCustomer = () => {
   const navigation = useNavigation();
   const route = useRoute();
+  const paperTheme = usePaperTheme();
+  const insets = useSafeAreaInsets();
+  const savingRef = useRef(false);
   const { colors } = useTheme();
-  const prefilledName = route.params?.customerName || '';
+  const prefilledName = (route.params?.customerName || '').toUpperCase();
   const [customerData, setCustomerData] = useState({
     msName: prefilledName,
     msnamelower: prefilledName.toLowerCase(),
@@ -37,88 +35,72 @@ const AddCustomer = () => {
   const handleInputChange = (field, value) => {
     setCustomerData(prev => ({
       ...prev,
-      [field]: value,
+      [field]: value.toUpperCase(),
     }));
-  };
-
-  const validateGSTIN = (gstin) => {
-    // GSTIN validation regex (simplified version)
-    const gstinRegex = /^[0-9]/
-    
-    //{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
-  
-    return gstinRegex.test(gstin);
-  };
-
-  const validatePhone = (phone) => {
-    // Phone number validation (10 digits, starting with 6-9)
-    const phoneRegex = /^[6-9]\d{9}$/;
-    return phoneRegex.test(phone);
-  };
-
-  const validateEmail = (email) => {
-    if (!email) return true; // Email is optional
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    return emailRegex.test(email);
   };
 
   const [isSaving, setIsSaving] = useState(false);
 
   const handleSaveCustomer = async () => {
-    if (isSaving) return; // Prevent multiple submissions
+    if (savingRef.current) return; // Prevent multiple submissions
     
-    // Validate required fields
-    if (!customerData.msName?.trim()) {
-      Alert.alert('Error', 'Customer name is required');
+    const validationError = validateCustomerInput(customerData);
+    if (validationError) {
+      Alert.alert('Check customer', validationError);
       return;
     }
   
 
     try {
+      savingRef.current = true;
       setIsSaving(true);
+      assertWritableWorkspace();
+      const name = normalizeCustomerName(customerData.msName).toUpperCase();
+      const customersRef = workspaceCollection('customers');
+      const existing = await getDocs(query(customersRef, where('msnamelower', '==', name.toLowerCase()), limit(1)));
+      if (!existing.empty) {
+        Alert.alert('Customer already exists', 'Choose the existing customer or use a different name.');
+        return;
+      }
       
       // Save customer data to Firestore
-      const customerDataToSave = {
-        msName: customerData.msName.trim(),
-        msnamelower: customerData.msName.trim().toLowerCase(),
+      const customerDataToSave = uppercaseBusinessRecord({
+        msName: name,
+        msnamelower: name.toLowerCase(),
         address1: customerData.address1.trim(),
         address2: customerData.address2?.trim() || '',
-        gstin: customerData.gstin.trim(),
+        gstin: customerData.gstin.trim().toUpperCase(),
         phoneNo: customerData.phoneNo.trim(),
         email: customerData.email?.trim() || '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      };
+      });
       
-      const customersRef = collection(db, 'customers');
-      const docRef = await addDoc(customersRef, customerDataToSave);
+      await addDoc(customersRef, customerDataToSave);
+      referenceCache.invalidate();
       
-        Alert.alert('Success', 'Customer saved successfully!', [
-        { 
-          text: 'OK', 
-          onPress: () => navigation.goBack() 
-        }
-      ]);
+      if (navigation.isFocused()) navigation.goBack();
     } catch (error) {
       console.error('Error saving customer:', error);
-      Alert.alert(
+      if (navigation.isFocused()) Alert.alert(
         'Error', 
         error.message || 'Failed to save customer. Please try again.'
       );
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
   };
 
   return (
-    <PaperProvider>
+    <PaperProvider theme={paperTheme}>
       <KeyboardAvoidingView
         style={[styles.container, { backgroundColor: colors.background }]}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
       >
         <Appbar.Header style={[styles.appbar, { backgroundColor: colors.surface }]} elevated>
-          <Appbar.BackAction onPress={() => navigation.goBack()} />
+          <Appbar.BackAction disabled={isSaving} onPress={() => navigation.goBack()} />
           <Appbar.Content title="Add Customer" titleStyle={[styles.appbarTitle, { color: colors.text }]} />
         </Appbar.Header>
 
@@ -127,11 +109,13 @@ const AddCustomer = () => {
           contentContainerStyle={styles.formContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
         >
           <View style={[styles.formCard, { backgroundColor: colors.background , borderColor:colors.border}]}>
             <Text style={[styles.sectionTitle, { color: colors.text }]}>Customer Details</Text>
 
             <TextInput
+              editable={!isSaving}
               label="M/s Name *"
               value={customerData.msName}
               onChangeText={(value) => handleInputChange('msName', value)}
@@ -147,6 +131,7 @@ const AddCustomer = () => {
             />
 
             <TextInput
+              editable={!isSaving}
               label="Address 1 "
               value={customerData.address1}
               onChangeText={(value) => handleInputChange('address1', value)}
@@ -164,6 +149,7 @@ const AddCustomer = () => {
             />
 
             <TextInput
+              editable={!isSaving}
               label="Address 2"
               value={customerData.address2}
               onChangeText={(value) => handleInputChange('address2', value)}
@@ -180,6 +166,7 @@ const AddCustomer = () => {
             />
 
             <TextInput
+              editable={!isSaving}
               label="GSTIN "
               value={customerData.gstin}
               onChangeText={(value) => handleInputChange('gstin', value)}
@@ -195,6 +182,7 @@ const AddCustomer = () => {
             />
 
             <TextInput
+              editable={!isSaving}
               label="Phone No "
               value={customerData.phoneNo}
               onChangeText={(value) => handleInputChange('phoneNo', value)}
@@ -210,6 +198,7 @@ const AddCustomer = () => {
             />
 
             <TextInput
+              editable={!isSaving}
               label="Email (Optional)"
               value={customerData.email}
               onChangeText={(value) => handleInputChange('email', value)}
@@ -232,9 +221,9 @@ const AddCustomer = () => {
           onPress={handleSaveCustomer}
           disabled={isSaving}
           loading={isSaving}
-          style={styles.saveButton}
+          style={[styles.saveButton, { marginBottom: insets.bottom + 12 }]}
           contentStyle={styles.saveButtonContent}
-          buttonColor="#6366f1"
+          buttonColor={colors.primary}
         >
           Save Customer
         </Button>

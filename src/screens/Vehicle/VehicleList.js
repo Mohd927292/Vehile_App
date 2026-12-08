@@ -1,19 +1,13 @@
-import React, { useState, useEffect } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  FlatList,
-  ActivityIndicator,
-  Alert,
-  TextInput,
-} from 'react-native';
+import Text from '../../components/AppText';
+import TextInput from '../../components/AppTextInput';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
+import { StatusBar, View, TouchableOpacity, StyleSheet, FlatList, ActivityIndicator } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { vehicleTripService } from '../../config/firebase';
 import { useTheme } from '../../hooks/useTheme';
-import { navigateWithParams } from '../../utils/navigation';
+import { parseTripDate } from '../../utils/tripData';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const VehicleList = () => {
   const { colors } = useTheme();
@@ -21,70 +15,98 @@ const VehicleList = () => {
   const [vehicles, setVehicles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const request = useRef(0);
+  const insets = useSafeAreaInsets();
+  const [error, setError] = useState('');
+  const loaded = useRef(false);
 
-  useEffect(() => {
-    loadVehicles();
-  }, []);
-
-  const loadVehicles = async () => {
+  const loadVehicles = useCallback(async (forceRefresh = false) => {
+    const id = ++request.current;
     try {
       setLoading(true);
-      const mergedData = await vehicleTripService.getVehicleTripsData();
-      
-      // Group by vehicle and get unique vehicles
-      const vehicleMap = new Map();
-      mergedData.forEach(trip => {
-        if (!vehicleMap.has(trip.vehicleNo)) {
-          vehicleMap.set(trip.vehicleNo, {
-            vehicleNo: trip.vehicleNo,
-          
-            loadCount: trip.loadCount,
-            createdAt: trip.createdAt
-          });
-        }
+      setError('');
+      const summaries = await vehicleTripService.getVehicleSummaries({
+        forceRefresh,
       });
-      
-      setVehicles(Array.from(vehicleMap.values()));
+      if (id !== request.current) return;
+      loaded.current = true;
+      setVehicles(
+        summaries.map(item => ({
+          ...item,
+          createdAt: parseTripDate(item.lastTripAt),
+        })),
+      );
     } catch (error) {
       console.error('Error loading vehicles:', error);
-      Alert.alert('Error', 'Failed to load vehicles. Please try again.');
+      if (id !== request.current) return;
+      setError('Unable to refresh vehicles. Check your connection and retry.');
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
-  };
+  }, []);
 
-  const filteredVehicles = vehicles.filter(vehicle =>
-    vehicle.vehicleNo.toLowerCase().includes(searchQuery.toLowerCase())
+  useFocusEffect(
+    useCallback(() => {
+      loadVehicles();
+      return () => {
+        request.current++;
+      };
+    }, [loadVehicles]),
   );
 
+  const filteredVehicles = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return vehicles.filter(vehicle =>
+      String(vehicle.vehicleNo || '')
+        .toLowerCase()
+        .includes(query),
+    );
+  }, [vehicles, searchQuery]);
+
   const renderVehicle = ({ item }) => (
-    <TouchableOpacity 
+    <TouchableOpacity
       style={[styles.vehicleCard, { backgroundColor: colors.surface }]}
-      onPress={() => navigation.navigate('VehicleDetails', { vehicleNo: item.vehicleNo })}
+      accessibilityRole="button"
+      accessibilityLabel={`Open vehicle ${item.vehicleNo}`}
+      onPress={() =>
+        navigation.navigate('VehicleDetails', { vehicleNo: item.vehicleNo })
+      }
     >
       <View style={styles.vehicleHeader}>
-        <Text style={[styles.vehicleNumber, { color: colors.text }]}>{item.vehicleNo || 'N/A'}</Text>
+        <Text style={[styles.vehicleNumber, { color: colors.text }]}>
+          {item.vehicleNo || 'N/A'}
+        </Text>
       </View>
-      
-      <Text style={[styles.vehicleInfo, { color: colors.textSecondary }]}>Load Count: {item.loadCount || 'N/A'}</Text>
-      <Text style={[styles.vehicleInfo, { color: colors.textSecondary }]}>Last Trip: {item.createdAt ? item.createdAt.toLocaleString() : 'N/A'}</Text>
+
+      <Text style={[styles.vehicleInfo, { color: colors.textSecondary }]}>
+        Trip Count: {item.loadCount}
+      </Text>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel={`Browse months for ${item.vehicleNo}`}
+        onPress={() =>
+          navigation.navigate('PartyMonths', { vehicleNo: item.vehicleNo, initialSummary: { vehicleNo: item.vehicleNo, loadCount: item.loadCount, monthCounts: item.monthCounts || {} } })
+        }
+        style={{ paddingVertical: 12 }}
+      >
+        <Text style={{ color: colors.primary }}>Browse by month</Text>
+      </TouchableOpacity>
+      <Text style={[styles.vehicleInfo, { color: colors.textSecondary }]}>
+        Last Trip: {item.createdAt ? item.createdAt.toLocaleDateString() : 'Not recorded'}
+      </Text>
     </TouchableOpacity>
   );
 
-  if (loading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
-    );
-  }
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <StatusBar barStyle="light-content" />
       {/* Header */}
-      <View style={[styles.header, { backgroundColor: colors.primary }]}>
-        <TouchableOpacity 
+      <View style={[styles.header, { backgroundColor: colors.primary, paddingTop: insets.top + 12 }]}>
+        <TouchableOpacity
           onPress={() => navigation.goBack()}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
           style={styles.backButtonContainer}
         >
           <Icon name="chevron-left" size={28} color="#fff" />
@@ -94,33 +116,52 @@ const VehicleList = () => {
             <Icon name="car" size={24} color="#fff" style={styles.headerIcon} />
             <Text style={styles.headerTitle}>Vehicles</Text>
           </View>
-          <Text style={styles.headerSubtitle}>{vehicles.length} vehicle{vehicles.length !== 1 ? 's' : ''} registered</Text>
+          <Text style={styles.headerSubtitle}>
+            {vehicles.length} vehicle{vehicles.length !== 1 ? 's' : ''}{' '}
+            registered
+          </Text>
         </View>
         <View style={styles.headerRight} />
       </View>
 
+      <TouchableOpacity
+        onPress={() => navigation.navigate('TripList')}
+        style={{ padding: 16 }}
+        accessibilityRole="button"
+      >
+        <Text style={{ color: colors.primary, fontWeight: '700' }}>
+          All vehicles — complete table
+        </Text>
+      </TouchableOpacity>
       <View style={styles.searchContainer}>
         <TextInput
-          style={[styles.searchInput, { backgroundColor: colors.surface, color: colors.text }]}
+          style={[
+            styles.searchInput,
+            { backgroundColor: colors.surface, color: colors.text },
+          ]}
           placeholder="Search vehicles..."
           placeholderTextColor={colors.textSecondary}
           value={searchQuery}
           onChangeText={setSearchQuery}
+          accessibilityLabel="Search vehicles"
         />
       </View>
 
-      {vehicles.length === 0 ? (
-        <View style={styles.emptyContainer}>
-          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>No vehicles found</Text>
-        </View>
-      ) : (
+      {!!error && <TouchableOpacity accessibilityRole="button" onPress={() => loadVehicles(true)} style={{ padding: 16 }}><Text style={{ color: colors.danger }}>{error}</Text></TouchableOpacity>}
+      {loading && !loaded.current ? <View style={styles.loadingContainer}><ActivityIndicator size="large" color={colors.primary} /></View> : (
         <FlatList
           data={filteredVehicles}
           renderItem={renderVehicle}
           keyExtractor={item => item.vehicleNo}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, { flexGrow: 1, paddingBottom: insets.bottom + 20 }]}
           refreshing={loading}
-          onRefresh={loadVehicles}
+          onRefresh={() => loadVehicles(true)}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          initialNumToRender={10}
+          windowSize={5}
+          maxToRenderPerBatch={8}
+          ListEmptyComponent={<View style={styles.emptyContainer}><Text style={[styles.emptyText, { color: colors.textSecondary }]}>No vehicles found</Text></View>}
         />
       )}
     </View>
