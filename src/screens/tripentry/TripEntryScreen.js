@@ -27,6 +27,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '../../hooks/useTheme';
 import { createDraftWriter } from '../../utils/draftWriter';
+import { exportTripReport } from '../../services/reportExport';
 
 const uppercaseDraft = data => ({ ...data, trips: (data.trips || []).map(uppercaseTripData) });
 
@@ -96,7 +97,8 @@ const TripEntryScreen = () => {
       date: new Date(),
     },
   ]);
-  const [loading, setLoading] = useState(false);
+  const [saveAction, setSaveAction] = useState(null);
+  const loading = saveAction !== null;
   const [datePickerState, setDatePickerState] = useState({
     show: false,
     tripIndex: -1,
@@ -488,12 +490,12 @@ const TripEntryScreen = () => {
     return null;
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (action) => {
     if (submittingRef.current || completedRef.current) return;
     submittingRef.current = true;
     Keyboard.dismiss();
     setDismissSignal(signal => signal + 1);
-    setLoading(true);
+    setSaveAction(action);
 
     // Validate all trips
     for (let i = 0; i < trips.length; i++) {
@@ -501,7 +503,7 @@ const TripEntryScreen = () => {
       if (error) {
         Alert.alert('Validation Error', error);
         submittingRef.current = false;
-        setLoading(false);
+        setSaveAction(null);
         return;
       }
     }
@@ -523,7 +525,7 @@ const TripEntryScreen = () => {
                 } not found. Please add customer first.`,
               );
               submittingRef.current = false;
-              setLoading(false);
+              setSaveAction(null);
               return;
             }
             checkedCustomers.add(trimmedTo.toLowerCase());
@@ -536,11 +538,12 @@ const TripEntryScreen = () => {
         'Check your connection and try again. Your draft is still saved.',
       );
       submittingRef.current = false;
-      setLoading(false);
+      setSaveAction(null);
       return;
     }
-    const results = { success: 0, failed: 0, errors: [] };
+    const savedTrips = [];
     const failedTrips = [];
+    const errors = [];
 
     try {
       for (let i = 0; i < trips.length; i++) {
@@ -561,40 +564,75 @@ const TripEntryScreen = () => {
             dateTimestamp: Timestamp.fromDate(trips[i].date), // For optimal sorting
           };
 
-          await tripService.addTrip(tripData, workspaceId);
-          results.success++;
+          const saved = await tripService.addTrip(tripData, workspaceId, {
+            returnSavedTrip: true,
+          });
+          savedTrips.push(saved);
         } catch (error) {
           console.error(`Trip ${i + 1} failed:`, error);
-          results.failed++;
           failedTrips.push(trips[i]);
-          results.errors.push(`Trip ${i + 1}: ${error.message}`);
+          errors.push(`Trip ${i + 1}: ${error.message}`);
         }
       }
 
-      if (results.success === trips.length) {
+      // Finish the draft update before the share sheet takes the app to the background.
+      const allSaved = failedTrips.length === 0;
+      let draftWarning = '';
+      if (allSaved) {
         completedRef.current = true;
-        await draftWriter.current.flush();
+        await draftWriter.current.flush().catch(() => {});
         await clearDraft(draftScope);
-        Alert.alert(
-          'Success',
-          `All ${results.success} trips added successfully!`,
-          [{ text: 'OK', onPress: () => navigation.goBack() }],
-        );
       } else {
         setTrips(failedTrips);
         setCurrentTripIndex(0);
         latestDraft.current = { trips: failedTrips, currentTripIndex: 0 };
-        await draftWriter.current.enqueue(latestDraft.current);
-        const message = `${results.success} trips saved, ${
-          results.failed
-        } failed.\n${results.errors.join('\n')}`;
-        Alert.alert('Partial Success', message);
+        await draftWriter.current.enqueue(latestDraft.current).catch(() => {
+          draftWarning = '\nKeep this screen open to retry the unsaved trips.';
+        });
       }
+      if (!mounted.current) return;
+      const message = allSaved
+        ? `All ${savedTrips.length} trips saved successfully.`
+        : `${savedTrips.length} trips saved, ${failedTrips.length} failed.\n${errors.join('\n')}${draftWarning}`;
+      const done = allSaved ? () => navigation.goBack() : undefined;
+      const showResult = () =>
+        Alert.alert(allSaved ? 'Trips Saved' : 'Save Results', message, [
+          { text: 'OK', onPress: done },
+        ]);
+
+      const share = async () => {
+        try {
+          await exportTripReport(savedTrips, 'Saved Trips', 'pdf');
+          if (mounted.current) showResult();
+        } catch (error) {
+          console.warn('Could not share saved trips:', error);
+          if (!mounted.current) return;
+          Alert.alert('PDF Share Failed', `${message}\nTry sharing the PDF again.`, [
+            { text: allSaved ? 'Done' : 'Continue Editing', onPress: done, style: 'cancel' },
+            {
+              text: 'Retry PDF',
+              onPress: async () => {
+                if (submittingRef.current) return;
+                submittingRef.current = true;
+                setSaveAction('share');
+                try {
+                  await share();
+                } finally {
+                  submittingRef.current = false;
+                  if (mounted.current) setSaveAction(null);
+                }
+              },
+            },
+          ]);
+        }
+      };
+      if (action === 'share' && savedTrips.length > 0) await share();
+      else showResult();
     } catch (error) {
       console.error('Submit function error:', error);
       Alert.alert('Error', 'Failed to save trips. Please try again.');
     } finally {
-      setLoading(false);
+      if (mounted.current) setSaveAction(null);
       submittingRef.current = false;
     }
   };
@@ -613,6 +651,7 @@ const TripEntryScreen = () => {
         <Appbar.Header style={{ backgroundColor: colors.primary }}>
           <TouchableOpacity
             onPress={() => navigation.goBack()}
+            disabled={loading}
             style={styles.backButtonContainer}
           >
             <Icon name="chevron-left" size={28} color="#fff" />
@@ -1024,12 +1063,21 @@ const TripEntryScreen = () => {
           >
             <Button
               mode="contained"
-              onPress={handleSubmit}
-              disabled={loading}
+              icon="share-variant"
+              onPress={() => handleSubmit('share')}
+              disabled={loading || completedRef.current}
               style={[styles.submitButton, { backgroundColor: colors.primary }]}
-              loading={loading}
+              loading={saveAction === 'share'}
             >
-              Submit All Trips
+              Save &amp; Share PDF
+            </Button>
+            <Button
+              mode="outlined"
+              onPress={() => handleSubmit('save')}
+              disabled={loading || completedRef.current}
+              loading={saveAction === 'save'}
+            >
+              Save Trips
             </Button>
           </View>
         </ScrollView>
@@ -1098,6 +1146,7 @@ const styles = StyleSheet.create({
   submitContainer: {
     padding: 16,
     paddingBottom: 32,
+    gap: 8,
     borderTopWidth: 1,
     elevation: 2,
     shadowColor: '#334155',

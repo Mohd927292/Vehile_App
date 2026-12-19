@@ -199,7 +199,7 @@ const applySummaryChanges = async (transaction, previous, next, refs) => {
 // Trip service with batch operations
 const tripService = {
   newTripId: () => doc(workspaceCollections().tripEntries).id,
-  addTrip: async (tripData, workspaceId) => {
+  addTrip: async (tripData, workspaceId, { returnSavedTrip = false } = {}) => {
     tripData = uppercaseTripData(tripData);
     const refs = workspaceCollections(assertWritableWorkspace(workspaceId));
     if (!tripData.locations?.length || tripData.locations.length > 100)
@@ -212,7 +212,8 @@ const tripService = {
     return runTransaction(db, async transaction => {
       const existing = await transaction.get(tripRef);
       // Retrying a persisted draft cannot create the same vehicle trip twice.
-      if (existing.exists()) return tripRef.id;
+      if (existing.exists())
+        return returnSavedTrip ? existing.data() : tripRef.id;
       const tripEntry = {
         ...tripData,
         locations,
@@ -232,7 +233,7 @@ const tripService = {
       for (const { id, ...load } of loadRecords(tripRef.id, tripEntry))
         transaction.set(doc(refs.loads, id), load);
       writeDriver(transaction, driverRef, tripData.driverName);
-      return tripRef.id;
+      return returnSavedTrip ? tripEntry : tripRef.id;
     }).then(result => {
       referenceCache.invalidate();
       tablePreviewCache.invalidate();

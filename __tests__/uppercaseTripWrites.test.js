@@ -146,6 +146,24 @@ test('case-only edits preserve origin counts and old references while normalizin
   });
 });
 
+test('the PDF save path receives the committed trip even when a draft retries', async () => {
+  const routes = [
+    trip.locations[0],
+    { from: 'Yard B', to: 'Party Beta' },
+  ];
+  const saved = await tripService.addTrip({ ...trip, locations: routes }, 'owner', {
+    returnSavedTrip: true,
+  });
+  expect(saved).toBe(records.get(root + 'tripEntries/Client-MixedId'));
+  expect(saved.locations.map(({ to }) => to)).toEqual(['PARTY ALPHA', 'PARTY BETA']);
+  const writes = transaction.set.mock.calls.length;
+  await expect(
+    tripService.addTrip({ ...trip, amount: 999 }, 'owner', { returnSavedTrip: true }),
+  ).resolves.toEqual(saved);
+  await expect(tripService.addTrip(trip, 'owner')).resolves.toBe(trip.clientId);
+  expect(transaction.set).toHaveBeenCalledTimes(writes);
+});
+
 test('archiving and restoring legacy mixed-case content normalize text without losing its party identity', async () => {
   const legacy = {
     ...trip,
