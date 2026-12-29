@@ -4,6 +4,9 @@ import { getWorkspaceId } from './workspace';
 
 const root = 'https://rank-fleet-api-909048811451.asia-south1.run.app';
 const bridge = NativeModules.FleetFiles;
+// A head marker sees ordinary writes. Bound reuse even for an out-of-band
+// change to an older document that leaves both heads unchanged.
+const maxSnapshotAge = 30 * 60 * 1000;
 let generation = 0;
 let session = null;
 
@@ -19,6 +22,7 @@ function sameWorkspace(uid) {
 }
 
 export async function rankLogout() {
+  if (session) session.pages = {};
   session = null;
   generation++;
   bridge?.reset();
@@ -35,8 +39,15 @@ export async function rankSession() {
   return session?.email || null;
 }
 
-async function post(url, data, headers, auth = false) {
+function checkAbort(signal) {
+  if (signal?.aborted) throw new Error('Rank request cancelled.');
+}
+
+async function post(url, data, headers, auth = false, signal) {
+  checkAbort(signal);
   const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal?.addEventListener('abort', cancel);
   const timer = setTimeout(() => controller.abort(), 45000);
   let result;
   let body;
@@ -47,11 +58,17 @@ async function post(url, data, headers, auth = false) {
       body: data,
       signal: controller.signal,
     });
-    body = await result.json();
+    // Keep permission and retry status even if a gateway returned HTML.
+    if (result.ok) body = await result.json();
   } catch {
-    throw new Error('Cannot connect to Rank. Check your connection and retry.');
+    const problem = new Error(
+      'Cannot connect to Rank. Check your connection and retry.',
+    );
+    problem.offline = true;
+    throw problem;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
   }
   if (!result.ok) {
     if (auth)
@@ -63,7 +80,7 @@ async function post(url, data, headers, auth = false) {
     const message = {
       401: 'Rank sign-in expired. Disconnect and sign in again.',
       403: 'Use a Rank owner or administrator with financial and payment access.',
-      409: 'Rank data changed or is incomplete. Refresh before using totals.',
+      409: 'Rank data changed or is incomplete. Refresh to try again.',
     }[result.status];
     const problem = new Error(
       message || 'Rank is unavailable. Please try again.',
@@ -112,6 +129,7 @@ export async function rankLogin(email, password) {
   session = {
     email: data.email,
     uid: data.localId,
+    pages: {},
     owner,
     token: data.idToken,
     refresh: data.refreshToken,
@@ -151,21 +169,41 @@ async function accessToken(ref) {
   return ref.token;
 }
 
-async function readPages(route, onProgress, snapshot) {
-  const ref = session;
+async function read(ref, route, body, signal) {
+  checkAbort(signal);
+  const token = await accessToken(ref);
+  assertCurrent(ref);
+  const page = await post(
+    root + route,
+    JSON.stringify(body),
+    {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + token,
+    },
+    false,
+    signal,
+  );
+  assertCurrent(ref);
+  checkAbort(signal);
+  return page;
+}
+
+// The first digest is the fleet record version. Only the bills table depends
+// on the second digest as well. Unknown formats use full equality.
+function marker(route, value) {
+  if (typeof value !== 'string' || !value || value.length > 256) return null;
+  const match = /^v1\.([a-f0-9]{64})\.[a-f0-9]{64}$/.exec(value);
+  return match && route === '/list' ? match[1] : value;
+}
+
+async function readPages(ref, route, onProgress, signal) {
   const rows = [];
   const seen = new Set();
   const ids = new Set();
-  let cursor = snapshot;
+  let cursor;
   let first;
   do {
-    const token = await accessToken(ref);
-    assertCurrent(ref);
-    const page = await post(root + route, JSON.stringify({ cursor }), {
-      'Content-Type': 'application/json',
-      Authorization: 'Bearer ' + token,
-    });
-    assertCurrent(ref);
+    const page = await read(ref, route, { cursor }, signal);
     if (
       !Array.isArray(page?.rows) ||
       !(
@@ -181,7 +219,7 @@ async function readPages(route, onProgress, snapshot) {
     for (const row of page.rows) {
       const key = JSON.stringify([row.billId, row.kind]);
       if (!row.billId || ids.has(key))
-        throw new Error('Duplicate Rank row. Refresh before using totals.');
+        throw new Error('Duplicate Rank row. Refresh to try again.');
       ids.add(key);
       rows.push(row);
     }
@@ -190,16 +228,51 @@ async function readPages(route, onProgress, snapshot) {
     seen.add(cursor);
   } while (cursor);
   assertCurrent(ref);
-  return { rows, billsCursor: first.billsCursor };
+  checkAbort(signal);
+  return {
+    rows,
+    billsCursor: first.billsCursor,
+    version: marker(route, first.version),
+  };
 }
 
-export const loadFleet = ({ onProgress } = {}) =>
-  readPages('/list', onProgress);
-export async function loadRankBills({ onProgress, billsCursor } = {}) {
-  if (!billsCursor)
-    throw new Error('Refresh the cost records before comparing bills.');
-  return (await readPages('/bills', onProgress, billsCursor)).rows;
+// Cache at most the most recent complete result per table in the authenticated
+// session. Recheck access and the current marker before exposing cached rows.
+async function snapshot(route, { onProgress, signal, force = false } = {}) {
+  const ref = session;
+  assertCurrent(ref);
+  try {
+    const prior = ref.pages[route];
+    const age = Date.now() - prior?.loadedAt;
+    if (!force && prior?.version && age >= 0 && age < maxSnapshotAge) {
+      let change;
+      try {
+        change = await read(ref, '/changes', {}, signal);
+      } catch (error) {
+        if (error.status !== 404) throw error;
+      }
+      assertCurrent(ref);
+      checkAbort(signal);
+      if (marker(route, change?.version) === prior.version) return prior;
+    }
+    const result = await readPages(ref, route, onProgress, signal);
+    assertCurrent(ref);
+    checkAbort(signal);
+    result.loadedAt = Date.now();
+    ref.pages[route] = result;
+    return result;
+  } catch (error) {
+    if (!signal?.aborted) ref.pages = {};
+    if (ref === session && (error.status === 401 || error.status === 403)) {
+      // Close an already-open native receipt or voice note on revocation.
+      bridge?.reset();
+    }
+    throw error;
+  }
 }
+
+export const loadFleet = options => snapshot('/list', options);
+export const loadRankBills = options => snapshot('/bills', options);
 
 export async function openFleetMedia(row, media, save = false) {
   if (!['audio', 'photo'].includes(media) || !row[media])
@@ -207,14 +280,19 @@ export async function openFleetMedia(row, media, save = false) {
   const ref = session;
   const token = await accessToken(ref);
   assertCurrent(ref);
+  // A tap can finish after a refresh or account change. A matching bill ID
+  // alone does not prove the row came from this account's current snapshot.
+  if (!ref.pages['/list']?.rows.includes(row)) {
+    throw new Error('Entry changed. Refresh Rank and try again.');
+  }
   try {
     await bridge.open(token, row.billId, row.kind, media, save);
   } catch (error) {
-    if (error.code === 'FLEET_CANCELLED')
-      throw new Error('Download cancelled.');
+    if (error.code === 'FLEET_CANCELLED') return false;
     throw new Error(
       'Could not verify or open this attachment. Check your Rank access and retry.',
     );
   }
   assertCurrent(ref);
+  return true;
 }

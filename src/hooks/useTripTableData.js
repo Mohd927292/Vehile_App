@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { tablePreviewCache } from '../services/tablePreviewCache';
+import { listenForChanges } from '../services/workspaceEvents';
 
 const FRESH_FOR = 30000;
 const PAGE_CACHE_LIMIT = 5;
@@ -10,6 +11,8 @@ const PAGE_CACHE_LIMIT = 5;
 export function useTripTableData({
   queryKey,
   fetchPage,
+  workspaceId,
+  holdRefresh = false,
   onReset,
   onPageChanged,
 }) {
@@ -22,6 +25,9 @@ export function useTripTableData({
     pageNumber: 0,
   });
   const generation = useRef(0);
+  const [pendingRefresh, setPending] = useState(false);
+  const visibleState = useRef();
+  visibleState.current = { holdRefresh, ...state };
   const session = useRef(null);
   const reset = useRef(onReset);
   const changed = useRef(onPageChanged);
@@ -35,6 +41,7 @@ export function useTripTableData({
       let current = session.current;
       const newQuery = current?.key !== queryKey;
       if (newQuery || current?.revision !== revision || force) {
+        setPending(false);
         current = {
           key: queryKey,
           revision,
@@ -143,10 +150,25 @@ export function useTripTableData({
   useFocusEffect(
     useCallback(() => {
       load();
+      const stop = listenForChanges(event => {
+        if (event.owner !== workspaceId) return;
+        const view = visibleState.current;
+        if (event.denied) {
+          generation.current++;
+          reset.current?.();
+          session.current = null;
+          load({ force: true });
+        } else if (event.trips) {
+          // Never silently drop a selection or pull a reader back from page N.
+          if (view.holdRefresh || view.pageNumber > 0) setPending(true);
+          else load({ force: true });
+        } else if (event.connected && view.error) load({ force: true });
+      });
       return () => {
+        stop();
         generation.current++;
       };
-    }, [load]),
+    }, [load, workspaceId]),
   );
 
   const reload = useCallback(() => load({ force: true }), [load]);
@@ -154,13 +176,14 @@ export function useTripTableData({
     target => {
       if (
         state.loading ||
+        pendingRefresh ||
         target < 0 ||
         (target > state.pageNumber && !state.more)
       )
         return;
       return load({ target, navigate: true });
     },
-    [state.loading, state.more, state.pageNumber, load],
+    [state.loading, state.more, state.pageNumber, pendingRefresh, load],
   );
   // Effects run after render. Do not paint a previous account/filter for even
   // one frame while a new query is being installed.
@@ -175,5 +198,5 @@ export function useTripTableData({
           error: '',
           pageNumber: 0,
         };
-  return { ...visible, reload, goToPage };
+  return { ...visible, reload, goToPage, pendingRefresh };
 }

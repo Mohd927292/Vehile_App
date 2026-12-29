@@ -2,7 +2,7 @@
 
 React Native Android app for recording trips, vehicles, party destinations, and customers. See [the project audit](docs/PROJECT_AUDIT.md) for the data model, known problems, verification, and modernization plan.
 
-Current release: **1.8, Android version code 9**. See [release notes](docs/RELEASE_1_8.md), [table/screen review](docs/SCREEN_REVIEW_1_4.md), [workspace model](docs/WORKSPACES.md), and [Flutter reference comparison](docs/REFERENCE_PARITY.md). Earlier audit and migration notes are historical.
+The current release is **2.0.1, Android version code 12**. See [installation and updates](docs/RELEASE_2_0_1.md), [Rank Billing integration](docs/RANK_FLEET.md), [backups](docs/BACKUPS.md), [workspace model](docs/WORKSPACES.md) and [Flutter reference comparison](docs/REFERENCE_PARITY.md). Earlier audit and migration notes are historical.
 
 After login, app-owned text, entries, stored business values, drafts and exports use uppercase. Driver catalogues require a lowercase `driverKey` alongside their uppercase display name. Existing-database conversion is backed up and field-masked through `scripts/uppercase-business-data.cjs`; review its plan before applying it to another environment. IDs, authentication credentials and technical query keys retain their required casing.
 

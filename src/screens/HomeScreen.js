@@ -9,6 +9,7 @@ import { useTheme } from '../hooks/useTheme';
 import { useWorkspace } from '../context/WorkspaceContext';
 import WorkspaceSwitcher from '../components/WorkspaceSwitcher';
 import FleetLinks from './Fleet/FleetLinks';
+import UpdatePanel from '../components/UpdatePanel';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const destinations = [
@@ -46,6 +47,7 @@ export default function HomeScreen() {
         <Text style={[styles.cardTitle, { color: colors.text }]}>{item.label}</Text><Text style={[styles.cardDetail, { color: colors.textSecondary }]}>{item.detail}</Text>
       </TouchableOpacity>)}</View>
       <FleetLinks />
+      <UpdatePanel />
       <TouchableOpacity onPress={logout} accessibilityRole="button" accessibilityLabel="Logout" style={styles.logout}><Icon name="logout" size={20} color={colors.textSecondary} /><Text style={{ color: colors.textSecondary }}>Sign out</Text></TouchableOpacity>
     </ScrollView>
   </View>;

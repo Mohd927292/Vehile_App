@@ -7,7 +7,6 @@ import { useWorkspace } from '../../context/WorkspaceContext';
 import { useTheme } from '../../hooks/useTheme';
 
 export const sections = {
-  overview: { label: 'Overview', icon: 'chart-box-outline', color: '#274C82' },
   repairs: { label: 'Vehicle repairs', icon: 'car-wrench', color: '#006D64' },
   drivers: {
     label: 'Driver payments',

@@ -2,6 +2,7 @@ import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import { useTripTableData } from '../src/hooks/useTripTableData';
 import { tablePreviewCache } from '../src/services/tablePreviewCache';
+import { notifyChanges } from '../src/services/workspaceEvents';
 
 let mockFocus, mockCleanup, tree, state;
 jest.mock('@react-navigation/native', () => ({
@@ -109,6 +110,31 @@ test('mutation invalidation starts a new authoritative cursor chain', async () =
   expect(fetch).toHaveBeenLastCalledWith(null);
   expect(state.rows[0].id).toBe('new-first');
   expect(state.pageNumber).toBe(0);
+});
+
+test('live changes refresh only the active owner and never silently discard a selection', async () => {
+  const fetch = jest
+    .fn()
+    .mockResolvedValueOnce(page('first'))
+    .mockResolvedValueOnce(page('newer'))
+    .mockResolvedValueOnce(page('latest'));
+  const props = {
+    queryKey: 'alice:table',
+    workspaceId: 'alice',
+    fetchPage: fetch,
+  };
+  await mount(props);
+  await act(async () => notifyChanges({ owner: 'bob', trips: true }));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await act(async () => notifyChanges({ owner: 'alice', trips: true }));
+  expect(state.rows[0].id).toBe('newer');
+  await act(async () => tree.update(<Harness {...props} holdRefresh />));
+  await act(async () => notifyChanges({ owner: 'alice', trips: true }));
+  expect(state.pendingRefresh).toBe(true);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await act(async () => state.reload());
+  expect(state.pendingRefresh).toBe(false);
+  expect(state.rows[0].id).toBe('latest');
 });
 
 test('preview is immediate but cannot supply a pagination cursor, and offline rows stay visibly stale', async () => {

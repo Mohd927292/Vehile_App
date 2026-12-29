@@ -2,11 +2,12 @@ import { uppercaseTripData } from '../../utils/uppercase';
 import Text from '../../components/AppText';
 import TextInput from '../../components/AppTextInput';
 import Alert from '../../components/AppAlert';
-import { workspaceCollection } from '../../services/workspace';
+import { getWorkspaceId, workspaceCollection } from '../../services/workspace';
+import { tripRevision } from '../../utils/tripRevision';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, StyleSheet, StatusBar, TouchableOpacity, ScrollView, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { doc, getDoc, Timestamp } from '@react-native-firebase/firestore';
+import { doc, getDocFromServer as getDoc, Timestamp } from '@react-native-firebase/firestore';
 import { tripService } from '../../config/firebase';
 import { parseTripDate } from '../../utils/tripData';
 import DateTimePicker from '../../components/AppDatePicker';
@@ -28,6 +29,8 @@ const EditTrip = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const request = useRef(0);
+  const scope = useRef(getWorkspaceId()).current;
+  const revision = useRef();
   const nextLocationId = useRef(0);
   const [saving, setSaving] = useState(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
@@ -47,11 +50,12 @@ const EditTrip = () => {
     try {
       if (!tripId) throw new Error('Trip ID is missing');
       const tripDoc = await getDoc(
-        doc(workspaceCollection('tripEntries'), tripId),
+        doc(workspaceCollection('tripEntries', scope), tripId),
       );
       if (id !== request.current) return;
       if (tripDoc.exists()) {
         const data = uppercaseTripData(tripDoc.data());
+        revision.current = tripRevision(data);
         setTripData({
           date: data.date || '',
           vehicleNo: data.vehicleNo || '',
@@ -71,7 +75,7 @@ const EditTrip = () => {
     } finally {
       if (id === request.current) setLoading(false);
     }
-  }, [tripId]);
+  }, [tripId, scope]);
 
   useEffect(() => {
     const pendingRequest = request;
@@ -112,7 +116,7 @@ const EditTrip = () => {
         driverName: tripData.driverName.trim(),
         amount,
         locations,
-      });
+      }, { workspaceId: scope, expectedRevision: revision.current });
 
       if (navigation.isFocused()) navigation.goBack();
     } catch (error) {

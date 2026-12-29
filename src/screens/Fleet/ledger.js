@@ -6,7 +6,7 @@ const billStatuses = new Set(['active', 'paid']);
 function amount(value, allowNegative = false) {
   if (!Number.isSafeInteger(value) || (!allowNegative && value < 0)) {
     throw new Error(
-      'Rank amount unavailable. Totals hidden to avoid an incorrect balance.',
+      'This Rank entry has an invalid amount. Check the original record.',
     );
   }
   return value;
@@ -58,12 +58,12 @@ export function prepareRows(rows, bills = false) {
     if (bills && !billStatuses.has(row.status)) continue;
     const id = bills ? row.billId : JSON.stringify([row.billId, row.kind]);
     if (!row.billId || seen.has(id) || (!bills && !kinds.has(row.kind))) {
-      throw new Error(
-        'Rank entries are inconsistent. Refresh before reviewing totals.',
-      );
+      throw new Error('Rank entries are inconsistent. Refresh to try again.');
     }
     seen.add(id);
-    const date = dateKey(row.dispatchDate);
+    const date = dateKey(
+      bills ? row.dispatchDate : row.entryDate ?? row.dispatchDate,
+    );
     const paise = amount(bills ? row.totalPaise : row.amountPaise);
     if (
       bills &&
@@ -71,12 +71,13 @@ export function prepareRows(rows, bills = false) {
         (row.status === 'paid' && row.remainingPaise !== 0))
     ) {
       throw new Error(
-        'Review the outstanding amounts in Rank before comparing bills.',
+        'Check the outstanding amount on the original Rank bill.',
       );
     }
     const text = searchable(
       [
         row.billNumber,
+        date,
         row.dispatchDate,
         row.partyName,
         row.vehicleNo,
@@ -110,36 +111,9 @@ export function prepareFleet({ rows, billsCursor }) {
   const entries = prepareRows(rows);
   return {
     rows: entries,
-    billsCursor,
     repairs: entries.filter(item => item.row.kind === 'repair'),
     drivers: entries.filter(item => item.row.kind !== 'repair'),
   };
-}
-
-export function billBalances(rows) {
-  const data = { activeCount: 0, paidCount: 0, remaining: 0, paidFace: 0 };
-  for (const { row, paise } of rows) {
-    if (row.status === 'active') {
-      data.activeCount++;
-      data.remaining = amount(data.remaining + row.remainingPaise);
-    } else {
-      data.paidCount++;
-      data.paidFace = amount(data.paidFace + paise);
-    }
-  }
-  return data;
-}
-
-export function totalRows(rows) {
-  const sums = { repair: 0, advance: 0, payment: 0, deduction: 0, billed: 0 };
-  for (const { category: key, paise } of rows) {
-    sums[key] = amount(sums[key] + paise);
-  }
-  const gross = amount(sums.advance + sums.payment);
-  const driver = gross - sums.deduction;
-  // Verify gross before any subtraction so every filtered subset also fits.
-  const net = amount(sums.repair + gross) - sums.deduction;
-  return { ...sums, driver, gross, net };
 }
 
 export function monthsOf(...sources) {

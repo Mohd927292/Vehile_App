@@ -1,6 +1,8 @@
 import { referenceCache } from '../services/referenceCache';
 import { tablePreviewCache } from '../services/tablePreviewCache';
 import { loadRecords, searchKey } from '../utils/loadRecords';
+import { checkRevision, tripRevision } from '../utils/tripRevision';
+import { selectedExportRows } from '../utils/selectedExportRows';
 import { uppercaseText, uppercaseTripData } from '../utils/uppercase';
 import { getApps, initializeApp } from '@react-native-firebase/app';
 import {
@@ -214,6 +216,15 @@ const tripService = {
       // Retrying a persisted draft cannot create the same vehicle trip twice.
       if (existing.exists())
         return returnSavedTrip ? existing.data() : tripRef.id;
+      if (tripData.clientId) {
+        const archive = await transaction.get(
+          doc(refs.archivedTrips, tripRef.id),
+        );
+        if (archive.exists())
+          throw new Error(
+            'This draft was saved and archived. Restore it from Archive.',
+          );
+      }
       const tripEntry = {
         ...tripData,
         locations,
@@ -241,21 +252,41 @@ const tripService = {
     });
   },
 
-  deleteTrip: async tripId => {
-    const refs = workspaceCollections(assertWritableWorkspace());
+  deleteTrip: async (tripId, { workspaceId, selectedRows = [] } = {}) => {
+    const refs = workspaceCollections(assertWritableWorkspace(workspaceId));
     return runTransaction(db, async transaction => {
       const tripRef = doc(refs.tripEntries, tripId);
       const snapshot = await transaction.get(tripRef);
       if (!snapshot.exists())
         throw new Error('Trip no longer exists. Refresh the list.');
+      const archiveRef = doc(refs.archivedTrips, tripId);
+      if ((await transaction.get(archiveRef)).exists())
+        throw new Error(
+          'An archived trip already uses this ID. Nothing was overwritten.',
+        );
+      const loads = loadRecords(tripId, snapshot.data());
+      // Old load documents predate revision stamps. Always compare the
+      // selected routes and totals as well as any available revision.
+      const matched = selectedExportRows(loads, selectedRows);
+      matched.forEach((load, index) => {
+        const row = selectedRows[index];
+        if (row.revisionTracked || row.updatedAt || row.restoredAt)
+          checkRevision(load, tripRevision(row));
+        if (
+          load.tripAmount !== row.tripAmount ||
+          load.amountIsShared !== row.amountIsShared
+        )
+          throw new Error(
+            'Trip amount or routes changed. Refresh and review before archiving.',
+          );
+      });
       await applySummaryChanges(transaction, snapshot.data(), null, refs);
-      transaction.set(doc(refs.archivedTrips, tripId), {
+      transaction.set(archiveRef, {
         ...uppercaseTripData(snapshot.data()),
         deletedAt: serverTimestamp(),
         deletedBy: authInstance.currentUser.uid,
       });
-      for (const load of loadRecords(tripId, snapshot.data()))
-        transaction.delete(doc(refs.loads, load.id));
+      for (const load of loads) transaction.delete(doc(refs.loads, load.id));
       transaction.delete(tripRef);
     }).then(result => {
       referenceCache.invalidate();
@@ -264,8 +295,8 @@ const tripService = {
     });
   },
 
-  restoreTrip: async tripId => {
-    const refs = workspaceCollections(assertWritableWorkspace());
+  restoreTrip: async (tripId, { workspaceId, expectedRevision } = {}) => {
+    const refs = workspaceCollections(assertWritableWorkspace(workspaceId));
     return runTransaction(db, async transaction => {
       const archiveRef = doc(refs.archivedTrips, tripId);
       const tripRef = doc(refs.tripEntries, tripId);
@@ -275,15 +306,14 @@ const tripService = {
         throw new Error('Archived trip is no longer available.');
       if (existing.exists())
         throw new Error('A trip with this ID already exists.');
+      checkRevision(archive.data(), expectedRevision);
       const { deletedAt, deletedBy, ...archivedData } = archive.data();
       const restored = uppercaseTripData(archivedData);
       const driverRef = await resolveDriverReference(restored.driverName, refs);
       await applySummaryChanges(transaction, null, restored, refs);
-      transaction.set(tripRef, {
-        ...restored,
-        restoredAt: serverTimestamp(),
-        restoredBy: authInstance.currentUser.uid,
-      });
+      restored.restoredAt = serverTimestamp();
+      restored.restoredBy = authInstance.currentUser.uid;
+      transaction.set(tripRef, restored);
       for (const { id, ...load } of loadRecords(tripId, restored))
         transaction.set(doc(refs.loads, id), load);
       writeDriver(transaction, driverRef, restored.driverName);
@@ -302,15 +332,24 @@ const tripService = {
     constraints.push(limit(pageSize));
     const snapshot = await getDocs(query(refs.archivedTrips, ...constraints));
     return {
-      trips: snapshot.docs.map(item => ({ id: item.id, ...item.data() })),
+      trips: snapshot.docs.map(item => ({ ...item.data(), id: item.id })),
       cursor: snapshot.docs[snapshot.docs.length - 1] || null,
       hasMore: snapshot.docs.length === pageSize,
     };
   },
 
-  updateTrip: async (tripId, changes) => {
+  updateTrip: async (
+    tripId,
+    changes,
+    { workspaceId, expectedRevision } = {},
+  ) => {
     changes = uppercaseTripData(changes);
-    const refs = workspaceCollections(assertWritableWorkspace());
+    const refs = workspaceCollections(assertWritableWorkspace(workspaceId));
+    if (
+      changes.locations &&
+      (!changes.locations.length || changes.locations.length > 100)
+    )
+      throw new Error('Use 1–100 pairs per vehicle tab.');
     const resolvedChanges = changes.locations
       ? {
           ...changes,
@@ -323,7 +362,12 @@ const tripService = {
       if (!snapshot.exists())
         throw new Error('Trip no longer exists. Refresh the list.');
       const previous = snapshot.data();
-      const next = uppercaseTripData({ ...previous, ...resolvedChanges });
+      checkRevision(previous, expectedRevision);
+      const next = uppercaseTripData({
+        ...previous,
+        ...resolvedChanges,
+        updatedAt: serverTimestamp(),
+      });
       const driverRef = await resolveDriverReference(next.driverName, refs);
       await applySummaryChanges(transaction, previous, next, refs);
       for (const load of loadRecords(tripId, previous))
@@ -347,7 +391,6 @@ const tripService = {
               .filter(Boolean),
           ),
         ],
-        updatedAt: serverTimestamp(),
         updatedBy: authInstance.currentUser.uid,
       });
       writeDriver(transaction, driverRef, next.driverName);

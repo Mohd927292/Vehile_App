@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import UpdatePanel from '../components/UpdatePanel';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView, KeyboardAvoidingView, Platform, StatusBar } from 'react-native';
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword } from '@react-native-firebase/auth';
 import { useTheme } from '../hooks/useTheme';
@@ -109,6 +110,7 @@ const LoginScreen = () => {
               <Text style={[styles.accessHint, { color: colors.primary }]}>{registering ? 'Already registered? Sign in' : 'New user? Create an account'}</Text>
             </TouchableOpacity>
           </View>
+          <UpdatePanel />
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

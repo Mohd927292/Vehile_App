@@ -62,17 +62,19 @@ const row = {
 };
 const dataset = {
   billsCursor: 'snapshot',
-  rows: [row, { ...row, kind: 'deduction', amountPaise: 330 }],
-  active: { count: 1, amountPaise: 500 },
-  paid: { count: 1, amountPaise: 900 },
+  version: 'original',
+  rows: [
+    row,
+    { ...row, kind: 'deduction', amountPaise: 330, entryDate: '2026-11-30' },
+  ],
 };
 let tree;
-const render = async (page = 'overview', params = {}) =>
+const render = async (page = 'repairs', params = {}, navigation = {}) =>
   act(async () => {
     tree = renderer.create(
       <FleetScreen
         route={{ params: { page, ...params } }}
-        navigation={{ goBack: jest.fn() }}
+        navigation={{ goBack: jest.fn(), ...navigation }}
       />,
     );
   });
@@ -90,25 +92,32 @@ const view = () =>
     .map(el => [el.props.children].flat().join(''))
     .join(' ');
 
+const originalAppState = AppState.currentState;
 beforeEach(() => {
+  AppState.currentState = 'active';
   useWorkspace.mockReturnValue(admin);
   rankSession.mockResolvedValue('example@example.test');
   loadFleet.mockResolvedValue(dataset);
-  loadRankBills.mockResolvedValue([
-    {
-      ...row,
-      kind: undefined,
-      status: 'active',
-      totalPaise: 22200,
-      remainingPaise: 20000,
-    },
-  ]);
+  loadRankBills.mockResolvedValue({
+    version: 'bills',
+    rows: [
+      {
+        ...row,
+        kind: undefined,
+        status: 'active',
+        totalPaise: 22200,
+        remainingPaise: 20000,
+      },
+    ],
+  });
 });
 afterEach(async () => {
   if (tree) await act(async () => tree.unmount());
   tree = null;
   jest.clearAllMocks();
   jest.restoreAllMocks();
+  AppState.currentState = originalAppState;
+  jest.useRealTimers();
 });
 
 test('only an active admin in their own workspace sees Rank links and can read', async () => {
@@ -139,6 +148,8 @@ test('only an active admin in their own workspace sees Rank links and can read',
   });
   expect(find('Rank Vehicle repairs')).toBeTruthy();
   expect(find('Rank Driver payments')).toBeTruthy();
+  expect(find('Rank Bills')).toBeTruthy();
+  expect(find('Rank Overview')).toBeUndefined();
 });
 
 test('separate sign-in sends the exact password and tables link to receipt, audio and save', async () => {
@@ -163,27 +174,33 @@ test('separate sign-in sends the exact password and tables link to receipt, audi
   await click('Save Receipt B123');
   expect(openFleetMedia).toHaveBeenCalledWith(row, 'photo', true);
   await click('Driver payments');
-  expect(view()).toContain('−₹3.30');
+  expect(view()).toContain('₹3.30');
+  expect(view()).not.toContain('−₹3.30');
+  expect(view()).toContain('DEDUCTION');
+  expect(view()).toContain('2026-11-30');
+  expect(view()).toContain('2026-12-29');
   expect(loadRankBills).not.toHaveBeenCalled();
   await click('Disconnect Rank');
   expect(rankLogout).toHaveBeenCalled();
   expect(view()).not.toContain('TEST RECEIPT');
 });
 
-test('loads gross billed separately and compares it with monthly net costs', async () => {
+test('reads bills only on demand with no combined results or derived figures', async () => {
   await render();
-  expect(view()).toContain('₹81.70');
-  expect(view()).not.toContain('₹5.00');
+  expect(view()).toContain('₹85.00');
+  expect(view()).not.toContain('₹81.70');
+  expect(find('Overview')).toBeUndefined();
   expect(loadRankBills).not.toHaveBeenCalled();
   await click('Bills');
   expect(loadRankBills).toHaveBeenCalledTimes(1);
   expect(view()).toContain('₹222.00');
   expect(view()).not.toContain('TEST RECEIPT');
-  await click('Overview');
-  expect(view()).toContain('₹222.00');
   expect(view()).toContain('₹200.00');
-  expect(view()).toContain('₹140.30');
-  expect(view()).toContain('₹81.70');
+  expect(view()).not.toContain('₹140.30');
+  expect(view()).not.toContain('₹81.70');
+  await click('Driver payments');
+  expect(view()).not.toContain('₹222.00');
+  expect(view()).toContain('₹3.30');
 });
 
 test('trip shortcuts filter by literal destination and dispatch month, then Rank party key', async () => {
@@ -196,22 +213,26 @@ test('trip shortcuts filter by literal destination and dispatch month, then Rank
     to: 'WEST',
     driverName: '',
   };
-  loadRankBills.mockResolvedValueOnce([
-    bill,
-    { ...bill, billId: 'b', partyKey: 'P2' },
-    { ...bill, billId: 'c', to: 'WEST 1' },
-    { ...bill, billId: 'd', dispatchDate: '2026-11-15' },
-    { ...bill, billId: 'e', partyName: 'WEST', to: 'EAST' },
-  ]);
+  loadRankBills.mockResolvedValueOnce({
+    rows: [
+      bill,
+      { ...bill, billId: 'b', partyKey: 'P2' },
+      { ...bill, billId: 'c', to: 'WEST 1' },
+      { ...bill, billId: 'd', dispatchDate: '2026-11-15' },
+      { ...bill, billId: 'e', partyName: 'WEST', to: 'EAST' },
+    ],
+  });
   await render('bills', { destination: 'WEST', month: '2026-12' });
-  expect(view()).toContain('₹22.00');
+  expect(view()).toContain('2 BILLS');
+  expect(view()).not.toContain('₹22.00');
   expect(find('Driver name · All drivers')).toBeUndefined();
   await click('Party · All parties');
   await click('Select Party · P2');
   expect(view()).toContain('1 BILL');
   expect(view()).not.toContain('₹22.00');
   await click('Clear all filters');
-  expect(view()).toContain('₹55.00');
+  expect(view()).toContain('5 BILLS');
+  expect(view()).not.toContain('₹55.00');
 });
 
 test('an absent exact vehicle never falls back to all Rank bills', async () => {
@@ -268,40 +289,102 @@ test('reset beats any older sign-in still in flight', async () => {
   );
 });
 
-test('vehicle and dispatch month filters support individual and universal repair totals', async () => {
+test('only visible tables poll, honor remote deletes and retain filters', async () => {
+  jest.useFakeTimers();
+  const listeners = {};
+  const advance = () => act(async () => jest.advanceTimersByTime(45000));
+  await render(
+    'repairs',
+    {},
+    {
+      isFocused: () => false,
+      addListener: (event, fn) => {
+        listeners[event] = fn;
+        return () => delete listeners[event];
+      },
+    },
+  );
+  expect(loadFleet).not.toHaveBeenCalled();
+  await act(async () => listeners.focus());
+  expect(view()).toContain('TEST RECEIPT');
+  await act(async () =>
+    tree.root.findByType(TextInput).props.onChangeText('receipt'),
+  );
+  await advance();
+  expect(loadFleet).toHaveBeenCalledTimes(2);
+  loadFleet.mockResolvedValueOnce({ ...dataset, version: 'deleted', rows: [] });
+  await advance();
+  expect(view()).not.toContain('TEST RECEIPT');
+  expect(tree.root.findByType(TextInput).props.value).toBe('RECEIPT');
+  await act(async () => listeners.blur());
+  await advance();
+  expect(loadFleet).toHaveBeenCalledTimes(3);
+  await act(async () => listeners.focus());
+  expect(loadFleet).toHaveBeenCalledTimes(4);
+  await click('Refresh Rank');
+  expect(loadFleet).toHaveBeenLastCalledWith(
+    expect.objectContaining({ force: true }),
+  );
+  await click('Disconnect Rank');
+  await advance();
+  expect(loadFleet).toHaveBeenCalledTimes(5);
+  expect(view()).not.toContain('TEST RECEIPT');
+});
+
+test('a delayed response after switching tables cannot replace a bills page', async () => {
+  let complete;
+  loadFleet.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        complete = resolve;
+      }),
+  );
+  await render('repairs');
+  const { signal } = loadFleet.mock.calls[0][0];
+  await click('Bills');
+  expect(signal.aborted).toBe(true);
+  await act(async () => complete(dataset));
+  expect(view()).not.toContain('TEST RECEIPT');
+  expect(view()).toContain('₹222.00');
+});
+
+test('vehicle and entry month filters select exact repairs independent of dispatch dates', async () => {
   loadFleet.mockResolvedValueOnce({
     ...dataset,
     rows: [
       row,
       { ...row, billId: 'b2', vehicleNo: 'KA 123', amountPaise: 12 },
-      { ...row, billId: 'b3', dispatchDate: '2026-11-30', amountPaise: 32000 },
+      { ...row, billId: 'b3', entryDate: '2026-11-30', amountPaise: 32000 },
     ],
   });
   await render('repairs');
-  expect(view()).toContain('₹405.12');
+  expect(view()).toContain('3 ENTRIES');
   await click('Vehicle number · All vehicles');
   await click('Select KA 12');
-  expect(view()).toContain('₹405.00');
-  await click('Dispatch month · All months');
+  expect(view()).toContain('2 ENTRIES');
+  expect(view()).not.toContain('₹0.12');
+  await click('Entry month · All months');
   await click('Select Nov 2026');
   expect(view()).toContain('₹320.00');
   expect(view()).not.toContain('₹85.00');
   await click('Clear all filters');
-  expect(view()).toContain('₹405.12');
+  expect(view()).toContain('3 ENTRIES');
 });
 
-test('on-demand comparison includes months with bills but no costs', async () => {
-  loadRankBills.mockResolvedValueOnce([
-    {
-      billId: 'a1',
-      dispatchDate: '2026-11-30',
-      status: 'paid',
-      totalPaise: 900,
-      remainingPaise: 0,
-    },
-  ]);
-  await render();
-  await click('Load bills to compare costs');
+test('bill dates and amounts are available even with no connected expenses', async () => {
+  loadRankBills.mockResolvedValueOnce({
+    rows: [
+      {
+        billId: 'a1',
+        dispatchDate: '2026-11-30',
+        status: 'paid',
+        totalPaise: 900,
+        remainingPaise: 0,
+      },
+    ],
+  });
+  await render('bills');
+  expect(loadFleet).not.toHaveBeenCalled();
   await click('Dispatch month · All months');
   await click('Select Nov 2026');
   expect(view()).toContain('₹9.00');

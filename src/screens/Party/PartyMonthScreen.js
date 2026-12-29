@@ -9,6 +9,7 @@ import {
 } from '@react-navigation/native';
 import { vehicleTripService } from '../../config/firebase';
 import { useTheme } from '../../hooks/useTheme';
+import { useWorkspaceRefresh } from '../../hooks/useWorkspaceRefresh';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const monthLabel = key => {
@@ -47,6 +48,7 @@ export default function PartyMonthScreen() {
       if (id === request.current) setLoading(false);
     }
   }, [partyId, vehicleNo]);
+  useWorkspaceRefresh('trips', reload, error, () => setSummary(null));
   useFocusEffect(
     useCallback(() => {
       reload();

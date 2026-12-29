@@ -2,7 +2,7 @@ jest.mock('react-native-vector-icons/MaterialCommunityIcons', () => 'Icon');
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import { TextInput, TouchableOpacity } from 'react-native';
-import { getDoc } from '@react-native-firebase/firestore';
+import { getDocFromServer as getDoc } from '@react-native-firebase/firestore';
 import { tripService } from '../src/config/firebase';
 import EditTrip from '../src/screens/Vehicle/EditTrip';
 
@@ -11,13 +11,13 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
   useRoute: () => ({ params: { tripId: 'test-trip' } }),
 }));
-jest.mock('../src/services/workspace', () => ({ workspaceCollection: jest.fn() }));
+jest.mock('../src/services/workspace', () => ({ workspaceCollection: jest.fn(), getWorkspaceId: () => 'alice' }));
 jest.mock('../src/config/firebase', () => ({ tripService: { updateTrip: jest.fn() } }));
 jest.mock('../src/hooks/useTheme', () => ({ useTheme: () => ({ colors: {} }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 24, bottom: 24 }) }));
 jest.mock('@react-native-community/datetimepicker', () => 'DatePicker');
 jest.mock('@react-native-firebase/firestore', () => ({
-  doc: jest.fn(), getDoc: jest.fn(), Timestamp: { fromDate: value => value },
+  doc: jest.fn(), getDocFromServer: jest.fn(), Timestamp: { fromDate: value => value },
 }));
 
 const trip = { date: '01-11-2026', vehicleNo: 'QA92TEST', driverName: 'Test Driver', amount: 0,
@@ -53,5 +53,5 @@ test('removing a route saves the remaining pair and never writes view-only route
   await act(async () => button('Save trip').props.onPress());
   expect(tripService.updateTrip).toHaveBeenCalledWith('test-trip', expect.objectContaining({
     amount: 0, locations: [{ from: 'ORIGIN B', to: 'PARTY B' }],
-  }));
+  }), {workspaceId: 'alice', expectedRevision: '[null,null,null,null]'});
 });

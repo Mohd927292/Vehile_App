@@ -5,6 +5,9 @@ import { StatusBar, ActivityIndicator, FlatList, TouchableOpacity, View } from '
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { tripService } from '../config/firebase';
 import { useTheme } from '../hooks/useTheme';
+import { getWorkspaceId } from '../services/workspace';
+import { tripRevision } from '../utils/tripRevision';
+import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function ArchiveScreen() {
@@ -12,6 +15,7 @@ export default function ArchiveScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const request = useRef(0);
+  const scope = useRef(getWorkspaceId()).current;
   const loaded = useRef(false);
   const focused = useRef(false);
   const restoringRef = useRef(false);
@@ -37,6 +41,7 @@ export default function ArchiveScreen() {
     catch (failure) { if (id === request.current) setError(failure.message || 'Unable to load archive.'); }
     finally { if (id === request.current) setLoading(false); }
   }, []);
+  useWorkspaceRefresh('archive', reload, error, () => setRows([]));
   useFocusEffect(useCallback(() => {
     focused.current = true;
     if (!restoringRef.current) setRestoring(null);
@@ -59,12 +64,13 @@ export default function ArchiveScreen() {
     catch (failure) { if (id === request.current) setError(failure.message || 'Unable to load more trips.'); }
     finally { if (id === request.current) { busy.current = false; setLoadingMore(false); } }
   };
-  const restore = async id => {
+  const restore = async item => {
+    const id = item.id;
     if (restoringRef.current) return;
     restoringRef.current = true;
     setRestoring(id);
     try {
-      await tripService.restoreTrip(id);
+      await tripService.restoreTrip(id, { workspaceId: scope, expectedRevision: tripRevision(item) });
       if (focused.current) {
         request.current++;
         busy.current = false;
@@ -89,7 +95,7 @@ export default function ArchiveScreen() {
       renderItem={({ item }) => <View style={{ padding: 16, margin: 12, borderRadius: 12, backgroundColor: colors.surface }}>
         <Text style={{ color: colors.text, fontWeight: '700' }}>{item.vehicleNo} · {item.date}</Text>
         <Text style={{ color: colors.textSecondary, marginVertical: 8 }}>{item.locations?.length || 0} routes · {item.driverName}</Text>
-        <TouchableOpacity disabled={!!restoring} onPress={() => restore(item.id)} accessibilityRole="button" style={{ paddingVertical: 12 }}>
+        <TouchableOpacity disabled={!!restoring || loading} onPress={() => restore(item)} accessibilityRole="button" style={{ paddingVertical: 12 }}>
           <Text style={{ color: colors.primary }}>{restoring === item.id ? 'Restoring…' : 'Restore trip'}</Text>
         </TouchableOpacity>
       </View>} />}

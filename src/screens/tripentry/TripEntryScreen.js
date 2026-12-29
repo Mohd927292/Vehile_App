@@ -59,6 +59,11 @@ export const loadDraft = async workspaceId => {
 
 export const clearDraft = async workspaceId => {
   try {
+    // Clear an owner's original pre-workspace key first. Otherwise the next
+    // launch can reopen a previously saved or archived draft from that key.
+    const [actor, owner] = workspaceId.split(':');
+    if (actor && actor === owner)
+      await AsyncStorage.removeItem(draftKey(actor));
     await AsyncStorage.removeItem(draftKey(workspaceId));
   } catch (e) {
     console.warn('Failed to clear trip draft:', e);

@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  AppState,
   Keyboard,
   ScrollView,
   StyleSheet,
@@ -14,17 +13,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Text from '../../components/AppText';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { useTheme } from '../../hooks/useTheme';
-import { loadFleet, loadRankBills } from '../../services/fleet';
 import { canOpenRank, sections } from './FleetLinks';
-import FleetOverview from './FleetOverview';
+import useRankData from './useRankData';
 import FleetTable from './FleetTable';
 import { currentRankUser, connectRank, resetRankAccess } from './session';
-import {
-  prepareFleet,
-  prepareRows,
-  totalRows,
-  tripBillFilters,
-} from './ledger';
+import { tripBillFilters } from './ledger';
 
 function Action({ icon, label, onPress, disabled }) {
   return (
@@ -164,14 +157,11 @@ function RankWorkspace({ navigation, route }) {
   const [page, setPage] = useState(() =>
     Object.keys(sections).includes(route?.params?.page)
       ? route.params.page
-      : 'overview',
+      : 'repairs',
   );
   const [email, setEmail] = useState();
   const [connecting, setConnecting] = useState(false);
-  const [message, setMessage] = useState('');
-  const [fleet, setFleet] = useState(null);
-  const [bills, setBills] = useState(null);
-  const [compare, setCompare] = useState(false);
+  const [loginError, setMessage] = useState('');
   const [month, setMonth] = useState(
     () => tripBillFilters(route?.params).month,
   );
@@ -179,21 +169,15 @@ function RankWorkspace({ navigation, route }) {
   const [facets, setFacets] = useState(
     () => tripBillFilters(route?.params).facets,
   );
-  const [progress, setProgress] = useState(0);
-  const [refresh, setRefresh] = useState(0);
   const sessionChange = useRef(false);
   const color = sections[page].color;
-  const needsFleet = true;
-  const needsBills = page === 'bills' || (page === 'overview' && compare);
-  const loading =
-    !!email && !message && ((needsFleet && !fleet) || (needsBills && !bills));
-  const reload = useCallback(() => {
-    setMessage('');
-    setProgress(0);
-    setFleet(null);
-    setBills(null);
-    setRefresh(n => n + 1);
-  }, []);
+  const needsBills = page === 'bills';
+  const { data, progress, message, label, reload } = useRankData(
+    navigation,
+    email,
+    needsBills,
+  );
+  const loading = !!email && !message && !data;
   const authenticate = async (address, password) => {
     if (sessionChange.current) return;
     sessionChange.current = true;
@@ -213,11 +197,10 @@ function RankWorkspace({ navigation, route }) {
     sessionChange.current = true;
     setConnecting(true);
     setEmail(null);
-    setCompare(false);
+    setMessage('');
     setMonth('');
     setSearch('');
     setFacets({});
-    reload();
     try {
       await resetRankAccess();
     } catch {
@@ -240,44 +223,6 @@ function RankWorkspace({ navigation, route }) {
       live = false;
     };
   }, []);
-  useEffect(() => {
-    if (!email) return;
-    let state = AppState.currentState;
-    const sub = AppState.addEventListener('change', next => {
-      if (next === 'active' && state !== 'active') reload();
-      state = next;
-    });
-    return () => sub.remove();
-  }, [email, reload]);
-  useEffect(() => {
-    if (!email || message) return;
-    let live = true;
-    const onProgress = count => {
-      if (live) setProgress(count);
-    };
-    async function read() {
-      if (needsFleet && !fleet) {
-        const result = prepareFleet(await loadFleet({ onProgress }));
-        if (!live) return;
-        totalRows(result.rows);
-        setFleet(result);
-      } else if (needsBills && !bills) {
-        const result = prepareRows(
-          await loadRankBills({ onProgress, billsCursor: fleet.billsCursor }),
-          true,
-        );
-        if (!live) return;
-        totalRows(result);
-        setBills(result);
-      }
-    }
-    read().catch(error => {
-      if (live) setMessage(error.message || 'Unable to read Rank Billing.');
-    });
-    return () => {
-      live = false;
-    };
-  }, [email, message, needsFleet, needsBills, fleet, bills, refresh]);
   const changePage = id => {
     if (id === page) return;
     Keyboard.dismiss();
@@ -285,8 +230,7 @@ function RankWorkspace({ navigation, route }) {
     setMonth('');
     setSearch('');
     setFacets({});
-    setProgress(0);
-    if (message) reload();
+    if (message && (id === 'bills') === needsBills) reload();
   };
   return (
     <View
@@ -327,7 +271,7 @@ function RankWorkspace({ navigation, route }) {
       {email === undefined ? (
         <ActivityIndicator style={styles.fill} color={colors.primary} />
       ) : !email ? (
-        <Login onLogin={authenticate} busy={connecting} message={message} />
+        <Login onLogin={authenticate} busy={connecting} message={loginError} />
       ) : (
         <>
           <Tabs page={page} onChange={changePage} />
@@ -360,23 +304,16 @@ function RankWorkspace({ navigation, route }) {
             <View style={styles.center}>
               <ActivityIndicator color={colors.primary} />
               <Text style={[styles.info, { color: colors.textSecondary }]}>
-                Reading Rank {needsFleet && !fleet ? 'entries' : 'bills'}
+                Reading Rank {needsBills ? 'bills' : 'entries'}
                 {progress ? ' · ' + progress : ''}…
               </Text>
             </View>
-          ) : page === 'overview' ? (
-            <FleetOverview
-              fleet={fleet}
-              bills={bills}
-              month={month}
-              onMonth={setMonth}
-              onCompare={() => setCompare(true)}
-            />
           ) : (
             <FleetTable
               key={page}
               page={page}
-              rows={page === 'bills' ? bills : fleet[page]}
+              rows={needsBills ? data : data[page]}
+              syncLabel={label}
               month={month}
               onMonth={setMonth}
               search={search}
@@ -437,7 +374,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: sections.overview.color,
+    backgroundColor: '#274C82',
   },
   buttonText: { fontSize: 14, fontWeight: '700', color: '#FFFFFF' },
   tabs: {

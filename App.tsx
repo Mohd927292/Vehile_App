@@ -29,6 +29,7 @@ import {
   serverTimestamp,
 } from '@react-native-firebase/firestore';
 import { WorkspaceContext } from './src/context/WorkspaceContext';
+import { useWorkspaceSync } from './src/hooks/useWorkspaceSync';
 import { resetRankAccess } from './src/screens/Fleet/session';
 import { activateWorkspace, LEGACY_WORKSPACE } from './src/services/workspace';
 import { ThemeProvider } from './src/theme/ThemeContext';
@@ -128,6 +129,7 @@ function AppSession() {
     'checking' | 'allowed' | 'denied' | 'error' | 'signedOut'
   >('checking');
   const accessRequest = useRef(0);
+  useWorkspaceSync(user?.uid, access === 'allowed' ? workspace?.id : null);
   const navigationTheme = useMemo(
     () => ({
       ...(isDark ? DarkTheme : DefaultTheme),

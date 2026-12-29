@@ -41,6 +41,10 @@ export const loadRecords = (tripId, trip) =>
       amountIsShared,
       tripAmount: trip.amount ?? null,
       createdAt: trip.createdAt || trip.dateTimestamp,
+      // Older projections omitted revision stamps even on edited trips.
+      revisionTracked: true,
+      ...(trip.updatedAt ? { updatedAt: trip.updatedAt } : {}),
+      ...(trip.restoredAt ? { restoredAt: trip.restoredAt } : {}),
       ...(trip.createdBy ? { createdBy: trip.createdBy } : {}),
       searchTokens: makeSearchTokens([
         trip.vehicleNo,

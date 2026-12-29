@@ -46,6 +46,7 @@ afterEach(async () => {
   await rankLogout();
   global.fetch = beforeFetch;
   jest.clearAllMocks();
+  jest.useRealTimers();
 });
 test('credentials stay on the identity endpoint, the Rank snapshot spans all pages', async () => {
   global.fetch
@@ -58,13 +59,13 @@ test('credentials stay on the identity endpoint, the Rank snapshot spans all pag
     .mockResolvedValueOnce(
       reply({ rows: [{ billId: 'b' }], nextCursor: null }),
     );
-  const { billsCursor } = await loadFleet();
-  const rows = await loadRankBills({ billsCursor });
+  await loadFleet();
+  const { rows } = await loadRankBills();
   expect(rows.map(row => row.billId)).toEqual(['a', 'b']);
   const calls = global.fetch.mock.calls;
   expect(calls[0][0]).toContain('identitytoolkit.googleapis.com/');
   expect(JSON.parse(calls[0][1].body).password).toBe('MixedCase!');
-  expect(JSON.parse(calls[2][1].body).cursor).toBe('same-time');
+  expect(JSON.parse(calls[2][1].body)).toEqual({});
   expect(JSON.parse(calls[3][1].body).cursor).toBe('page2');
   for (const [url, req] of calls.slice(1)) {
     expect(url).toMatch(
@@ -93,11 +94,161 @@ test('sign out while reading invalidates even a successful response', async () =
   });
   await expect(loadFleet()).rejects.toThrow('Sign in');
 });
-test('a rejected bill page cannot be mistaken for a partial total', async () => {
+test('a rejected bill page cannot be mistaken for a complete result', async () => {
   global.fetch
     .mockResolvedValueOnce(reply({ rows: [{ billId: 'a' }], nextCursor: 'n' }))
     .mockResolvedValueOnce(reply({}, 403));
-  await expect(loadRankBills({ billsCursor: 'start' })).rejects.toThrow(
-    'owner',
+  await expect(loadRankBills()).rejects.toThrow('owner');
+});
+
+test('marker polling reuses exact snapshots, changes invalidate only dependent tables', async () => {
+  const ver = (a, b) => 'v1.' + a.repeat(64) + '.' + b.repeat(64);
+  const page = {
+    rows: [{ billId: 'A' }],
+    nextCursor: null,
+    version: ver('a', 'b'),
+  };
+  global.fetch
+    .mockResolvedValueOnce(reply(page))
+    .mockResolvedValueOnce(reply(page))
+    .mockResolvedValueOnce(reply({ version: ver('a', 'c') }))
+    .mockResolvedValueOnce(reply({ version: ver('a', 'c') }))
+    .mockResolvedValueOnce(reply({ ...page, version: ver('a', 'c'), rows: [] }))
+    .mockResolvedValueOnce(reply({ version: ver('d', 'c') }))
+    .mockResolvedValueOnce(
+      reply({ ...page, version: ver('d', 'c'), rows: [] }),
+    );
+  const first = await loadFleet();
+  const bills = await loadRankBills();
+  expect(await loadFleet()).toBe(first);
+  expect((await loadRankBills()).rows).toEqual([]);
+  expect(bills.rows).toEqual([{ billId: 'A' }]);
+  expect((await loadFleet()).rows).toEqual([]);
+  expect(
+    global.fetch.mock.calls.slice(1).map(([url]) => url.split('/').pop()),
+  ).toEqual([
+    'list',
+    'bills',
+    'changes',
+    'changes',
+    'bills',
+    'changes',
+    'list',
+  ]);
+});
+
+test('access denial purges all cached pages, fresh logins and manual refresh never reuse them', async () => {
+  const page = { rows: [], nextCursor: null, version: 'one' };
+  global.fetch
+    .mockResolvedValueOnce(reply(page))
+    .mockResolvedValueOnce(reply({}, 403))
+    .mockResolvedValueOnce(reply(page))
+    .mockResolvedValueOnce(reply(page))
+    .mockResolvedValueOnce(reply(login))
+    .mockResolvedValueOnce(reply(page));
+  const first = await loadFleet();
+  await expect(loadFleet()).rejects.toThrow('owner');
+  expect(await loadFleet()).not.toBe(first);
+  await loadFleet({ force: true });
+  await rankLogin('sample@example.test', 'MixedCase!');
+  await loadFleet();
+  expect(
+    global.fetch.mock.calls.filter(([url]) => url.endsWith('/list')),
+  ).toHaveLength(4);
+});
+
+test('aborting during pagination stops page reads and keeps incomplete results out of the cache', async () => {
+  const ctl = new AbortController();
+  global.fetch
+    .mockResolvedValueOnce(
+      reply({ rows: [{ billId: 'a' }], nextCursor: 'b', version: 'v' }),
+    )
+    .mockResolvedValueOnce(reply({ rows: [], nextCursor: null }));
+  await expect(
+    loadFleet({ signal: ctl.signal, onProgress: () => ctl.abort() }),
+  ).rejects.toThrow('cancelled');
+  expect(global.fetch).toHaveBeenCalledTimes(2);
+  expect((await loadFleet()).rows).toHaveLength(0);
+  expect(global.fetch.mock.calls[2][0]).toMatch(/\/list$/);
+});
+
+test('legacy responses work without a version or a changes endpoint', async () => {
+  const page = { rows: [], nextCursor: null };
+  global.fetch
+    .mockResolvedValueOnce(reply({ ...page, version: 'one' }))
+    .mockResolvedValueOnce(reply({}, 404))
+    .mockResolvedValueOnce(reply(page))
+    .mockResolvedValueOnce(reply(page));
+  await loadFleet();
+  await loadFleet();
+  await loadFleet();
+  expect(
+    global.fetch.mock.calls.slice(1).map(([url]) => url.split('/').pop()),
+  ).toEqual(['list', 'changes', 'list', 'list']);
+});
+
+test('an old cached row removed out of band ages out even if the newest document never changed', async () => {
+  jest.useFakeTimers();
+  const page = {
+    rows: [{ billId: 'old', kind: 'repair' }],
+    nextCursor: null,
+    version: 'same',
+  };
+  global.fetch
+    .mockResolvedValueOnce(reply(page))
+    .mockResolvedValueOnce(reply({ version: page.version }))
+    .mockResolvedValueOnce(reply({ ...page, rows: [] }));
+  const first = await loadFleet();
+  jest.advanceTimersByTime(29 * 60 * 1000);
+  expect(await loadFleet()).toBe(first);
+  jest.advanceTimersByTime(60 * 1000);
+  expect((await loadFleet()).rows).toEqual([]);
+  expect(
+    global.fetch.mock.calls.slice(1).map(([url]) => url.split('/').pop()),
+  ).toEqual(['list', 'changes', 'list']);
+});
+
+test('only rows in the current authorized snapshot can open or download files', async () => {
+  const row = { billId: 'b1', kind: 'payment', photo: true, audio: true };
+  const page = { rows: [row], nextCursor: null, version: 'same' };
+  global.fetch
+    .mockResolvedValueOnce(reply(page))
+    .mockResolvedValueOnce(reply({ ...page, rows: [{ ...row }] }));
+  await loadFleet();
+  await expect(openFleetMedia(row, 'photo')).resolves.toBe(true);
+  expect(mockOpen).toHaveBeenCalledWith(
+    login.idToken,
+    row.billId,
+    row.kind,
+    'photo',
+    false,
   );
+  mockOpen.mockRejectedValueOnce({ code: 'FLEET_CANCELLED' });
+  await expect(openFleetMedia(row, 'audio', true)).resolves.toBe(false);
+  expect(mockOpen).toHaveBeenCalledWith(
+    login.idToken,
+    row.billId,
+    row.kind,
+    'audio',
+    true,
+  );
+  await loadFleet({ force: true });
+  await expect(openFleetMedia(row, 'photo', true)).rejects.toThrow(
+    'Entry changed',
+  );
+  expect(mockOpen).toHaveBeenCalledTimes(2);
+});
+
+test('revoked access clears previews and blocks even a pending tap when the gateway sends no JSON', async () => {
+  const row = { billId: 'b1', kind: 'payment', audio: true };
+  const page = { rows: [row], nextCursor: null, version: 'same' };
+  global.fetch
+    .mockResolvedValueOnce(reply(page))
+    .mockResolvedValueOnce({ ok: false, status: 403 });
+  await loadFleet();
+  mockReset.mockClear();
+  await expect(loadFleet()).rejects.toMatchObject({ status: 403 });
+  expect(mockReset).toHaveBeenCalledTimes(1);
+  await expect(openFleetMedia(row, 'audio')).rejects.toThrow('Entry changed');
+  expect(mockOpen).not.toHaveBeenCalled();
 });

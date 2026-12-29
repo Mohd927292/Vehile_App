@@ -16,6 +16,7 @@ export const getWorkspaceId = () => {
 
 export const assertWritableWorkspace = (id = getWorkspaceId()) => {
   if (id === LEGACY_WORKSPACE) throw new Error('Existing data is preserved for review. Select a user workspace to make changes.');
+  if (id !== getWorkspaceId()) throw new Error('Workspace changed. Open the trip again to continue.');
   return id;
 };
 

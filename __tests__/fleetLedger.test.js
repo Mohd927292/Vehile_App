@@ -1,13 +1,11 @@
 import {
   choices,
-  billBalances,
   dateKey,
   filtered,
   monthsOf,
   prepareFleet,
   prepareRows,
   rupees,
-  totalRows,
 } from '../src/screens/Fleet/ledger';
 
 const headers = {
@@ -60,19 +58,11 @@ const fleet = prepareFleet({
   ],
 });
 
-test('costs use integer paise with exact driver and vehicle sign conventions', () => {
-  expect(totalRows(fleet.rows)).toEqual({
-    repair: 205,
-    driver: 90,
-    gross: 98,
-    advance: 95,
-    payment: 3,
-    deduction: 8,
-    billed: 0,
-    net: 295,
-  });
-  expect(totalRows(fleet.repairs).net).toBe(205);
-  expect(totalRows(filtered(fleet.drivers, { month: '2026-11' })).net).toBe(-8);
+test('costs retain the exact recorded amount and category without any aggregation', () => {
+  expect(fleet.repairs.map(item => item.paise)).toEqual([102, 103]);
+  const deductions = filtered(fleet.drivers, { month: '2026-11' });
+  expect(deductions).toHaveLength(1);
+  expect(deductions[0]).toMatchObject({ category: 'deduction', paise: 8 });
   expect([
     rupees(-8),
     rupees(1),
@@ -111,7 +101,7 @@ test('month filters and exact vehicle, driver and party keys never use fuzzy mat
   );
 });
 
-test('billed gross uses active and paid bill totals, independent of status balances', () => {
+test('original bill and outstanding amounts stay separate and unmodified', () => {
   const bills = prepareRows(
     [
       {
@@ -126,17 +116,39 @@ test('billed gross uses active and paid bill totals, independent of status balan
     true,
   );
   expect(bills).toHaveLength(2);
-  expect(totalRows(bills).billed).toBe(12000);
+  expect(
+    bills.map(({ paise, row: bill }) => [paise, bill.remainingPaise]),
+  ).toEqual([
+    [9000, 8100],
+    [3000, 0],
+  ]);
   expect(fleet.active).toBeUndefined();
-  expect(billBalances(bills)).toEqual({
-    activeCount: 1,
-    paidCount: 1,
-    remaining: 8100,
-    paidFace: 3000,
-  });
 });
 
-test('inconsistent data never yields partial or fabricated totals', () => {
+test('repairs and driver payments filter on their own dates with dispatch fallback for old rows', () => {
+  const data = prepareFleet({
+    ...headers,
+    rows: [
+      { ...row, entryDate: '2024-02-29' },
+      { ...row, kind: 'payment', entryDate: '2026-12-08' },
+      { ...row, billId: 'old' },
+      { ...row, billId: 'wrong', entryDate: '2026-02-29' },
+    ],
+  });
+  expect(data.rows.map(item => item.month)).toEqual([
+    '2026-12',
+    '2026-10',
+    '2024-02',
+    'unknown',
+  ]);
+  expect(
+    filtered(data.repairs, { month: '2024-02', query: '2024-02-29' }),
+  ).toHaveLength(1);
+  expect(filtered(data.drivers, { month: '2026-10' })).toHaveLength(0);
+  expect(data.drivers[0].row.dispatchDate).toBe('2026-10-10');
+});
+
+test('inconsistent data never yields partial or fabricated records', () => {
   expect(() => prepareRows([row, row])).toThrow();
   expect(() => prepareRows([{ ...row, kind: 'unknown' }])).toThrow();
   for (const n of [
@@ -153,14 +165,12 @@ test('inconsistent data never yields partial or fabricated totals', () => {
       prepareRows([{ billId: 'b1', status: 'active', totalPaise: n }], true),
     ).toThrow();
   }
-  expect(() =>
-    totalRows(
-      prepareRows([
-        { ...row, amountPaise: Number.MAX_SAFE_INTEGER },
-        { ...row, billId: 'b2' },
-      ]),
-    ),
-  ).toThrow();
+  expect(
+    prepareRows([
+      { ...row, amountPaise: Number.MAX_SAFE_INTEGER },
+      { ...row, billId: 'b2' },
+    ]),
+  ).toHaveLength(2);
   expect(() =>
     prepareFleet({ rows: [], ...headers, billsCursor: null }),
   ).toThrow();

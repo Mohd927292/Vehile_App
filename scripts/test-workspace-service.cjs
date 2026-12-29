@@ -8,6 +8,7 @@ const firestore = require('firebase/firestore');
 const { initializeTestEnvironment } = require('@firebase/rules-unit-testing');
 
 async function main() {
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^(127\.0\.0\.1|localhost):\d+$/, 'Use a local emulator only');
   const environment = await initializeTestEnvironment({ projectId: 'demo-triptrack', firestore: { rules: fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf8') } });
   try {
     await environment.clearFirestore();
@@ -39,6 +40,8 @@ async function main() {
     }
     const root = path.join(__dirname, '..', 'src');
     const scope = load(path.join(root, 'services', 'workspace.js'));
+    const { observeWorkspace } = load(path.join(root, 'services', 'workspaceSync.js'));
+    const { tripRevision } = load(path.join(root, 'utils', 'tripRevision.js'));
     const { tripService, vehicleTripService } = load(path.join(root, 'config', 'firebase.js'));
     const trip = { vehicleNo: 'MH-12 AB 1234', driverName: 'Driver / Test', date: '30-09-2026', dateTimestamp: firestore.Timestamp.fromDate(new Date(2026, 8, 30)), amount: 250, locations: [{ from: 'Depot / A', to: 'Acme' }, { from: 'Depot / A', to: 'Acme' }, { from: 'Depot B', to: 'Beta' }] };
     scope.activateWorkspace('alice');
@@ -47,8 +50,8 @@ async function main() {
     assert.equal((await tripService.getLoadPage()).trips.length, 3);
     assert.equal((await tripService.getLoadPage({ search: 'beta' })).trips.length, 1);
     const parties = await vehicleTripService.getPartySummaries();
-    assert.equal(parties.find(row => row.to === 'Acme').loadCount, 2);
-    const acme = parties.find(row => row.to === 'Acme');
+    assert.equal(parties.find(row => row.to === 'ACME').loadCount, 2);
+    const acme = parties.find(row => row.to === 'ACME');
     const page = await vehicleTripService.getPartyTripPage({ partyId: acme.id, to: acme.to, month: '2026-09' });
     assert.equal(page.trips.length, 1);
     scope.activateWorkspace('bob');
@@ -56,7 +59,11 @@ async function main() {
     const bobId = await tripService.addTrip({ ...trip, amount: 999 });
     assert.equal((await tripService.getTripPage()).trips[0].id, bobId);
     scope.activateWorkspace('alice');
+    const oldVersion = tripRevision((await tripService.getTripPage()).trips[0]);
+    const selected = (await tripService.getLoadPage()).trips;
     await tripService.updateTrip(aliceId, { vehicleNo: 'MH12AB1234', date: '01-08-2026', dateTimestamp: firestore.Timestamp.fromDate(new Date(2026, 7, 1)), locations: [trip.locations[0]] });
+    await assert.rejects(() => tripService.updateTrip(aliceId, {amount: 600}, {expectedRevision: oldVersion}), /another device/);
+    await assert.rejects(() => tripService.deleteTrip(aliceId, {selectedRows: selected}), /changed|archived/);
     assert.equal((await vehicleTripService.getVehicleSummaries())[0].loadCount, 1);
     const updated = await vehicleTripService.getPartySummary(acme.id);
     assert.equal(updated.loadCount, 1);
@@ -64,7 +71,7 @@ async function main() {
     assert.equal((await tripService.getLoadPage({ search: 'beta' })).trips.length, 0);
     assert.equal(updated.monthCounts['2026-09'], 0);
     assert.equal(updated.monthCounts['2026-08'], 1);
-    await tripService.deleteTrip(aliceId);
+    await tripService.deleteTrip(aliceId, {selectedRows: (await tripService.getLoadPage()).trips, workspaceId: 'alice'});
     assert.equal((await tripService.getTripPage()).trips.length, 0);
     assert.equal((await tripService.getLoadPage()).trips.length, 0);
     assert.equal((await tripService.getArchivedTrips()).trips[0].id, aliceId);
@@ -76,9 +83,45 @@ async function main() {
     await tripService.addTrip(idempotent); await tripService.addTrip(idempotent);
     assert.equal((await tripService.getTripPage()).trips.length, 2);
     await tripService.deleteTrip('persisted-draft');
+    await assert.rejects(() => tripService.addTrip(idempotent), /archived/);
+    await assert.rejects(() => tripService.restoreTrip('persisted-draft', {workspaceId:'bob'}), /Workspace changed/);
+    await assert.rejects(() => tripService.restoreTrip('persisted-draft', {expectedRevision:'old'}), /another device/);
+    const otherDevice = environment.authenticatedContext('alice').firestore();
+    const markers = new Map();
+    const events = [];
+    const stop = observeWorkspace('alice', markers, event => events.push(event));
+    const waitFor = async group => {
+      const deadline = Date.now() + 12000;
+      while (Date.now() < deadline && !events.some(event => event[group]))
+        await new Promise(resolve => setTimeout(resolve, 50));
+      assert.ok(events.some(event => event.owner === 'alice' && !event.denied && event[group]), 'missing event ' + group);
+      events.length = 0;
+    };
+    try {
+      await waitFor('connected');
+      const active = firestore.doc(otherDevice, 'workspaces/alice/tripEntries/remote');
+      const archive = firestore.doc(otherDevice, 'workspaces/alice/archivedTrips/remote');
+      const stamp = firestore.serverTimestamp();
+      await firestore.setDoc(active, {createdAt: stamp});
+      await waitFor('trips');
+      await firestore.updateDoc(active, {updatedAt: stamp});
+      await waitFor('trips');
+      await firestore.updateDoc(active, {updatedAt: stamp});
+      await waitFor('trips');
+      await firestore.writeBatch(otherDevice).delete(active).set(archive, {deletedAt:stamp}).commit();
+      await waitFor('archive');
+      await firestore.writeBatch(otherDevice).delete(archive).set(active, {restoredAt:stamp}).commit();
+      await waitFor('archive');
+      await firestore.deleteDoc(active);
+      await firestore.setDoc(firestore.doc(otherDevice, 'workspaces/alice/customers/new'), {updatedAt:stamp});
+      await waitFor('customers');
+      assert.equal(markers.size, 5);
+      console.log('PASS: second authenticated SDK client, create, repeated edits, archive, restore and customer notifications. Stale edit, stale archive, draft replay and wrong workspace rejected.');
+    } finally { stop(); }
     const pending = tripService.addTrip(trip);
     scope.activateWorkspace('bob');
     await pending;
+    await assert.rejects(() => tripService.deleteTrip(aliceId, {workspaceId:'alice'}), /Workspace changed/);
     assert.equal((await tripService.getTripPage()).trips.length, 1);
     assert.equal((await tripService.getTripPage({ workspaceId: 'alice' })).trips.length, 2);
     scope.activateWorkspace('legacy');

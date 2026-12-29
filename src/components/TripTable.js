@@ -112,18 +112,30 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
     [options, scope, vehicleNo, direction, partyId, month],
   );
   const queryKey = tableQueryKey(user?.uid, scope, options);
-  const { rows, loading, preview, more, error, pageNumber, reload, goToPage } =
-    useTripTableData({
-      queryKey,
-      fetchPage: page,
-      onReset: () => {
-        selectedRecords.current.clear();
-        setSelected(new Set());
-      },
-      onPageChanged: () =>
-        tableList.current?.scrollToOffset({ offset: 0, animated: false }),
-    });
-  const unavailable = busy || loading || preview || search !== queryText;
+  const {
+    rows,
+    loading,
+    preview,
+    more,
+    error,
+    pageNumber,
+    reload,
+    goToPage,
+    pendingRefresh,
+  } = useTripTableData({
+    queryKey,
+    fetchPage: page,
+    workspaceId: scope,
+    holdRefresh: busy || selected.size > 0,
+    onReset: () => {
+      selectedRecords.current.clear();
+      setSelected(new Set());
+    },
+    onPageChanged: () =>
+      tableList.current?.scrollToOffset({ offset: 0, animated: false }),
+  });
+  const unavailable =
+    busy || loading || preview || pendingRefresh || search !== queryText;
   const selectLoaded = () => {
     for (const row of rows) selectedRecords.current.set(row.id, row);
     setSelected(new Set(selectedRecords.current.keys()));
@@ -145,6 +157,16 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
   );
   const exportFile = async format => {
     if (exportBusy.current || unavailable) return;
+    const revision = tablePreviewCache.getRevision();
+    const checkExport = () => {
+      if (
+        getWorkspaceId() !== scope ||
+        tablePreviewCache.getRevision() !== revision
+      )
+        throw new Error(
+          'Entries or workspace changed. Refresh and review the table before exporting.',
+        );
+    };
     exportBusy.current = true;
     setBusy(true);
     setExportCount(selected.size);
@@ -164,6 +186,7 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
           hasMore = true;
         data = [];
         while (hasMore) {
+          checkExport();
           const result = await page(nextCursor);
           data.push(
             ...result.trips.filter(
@@ -175,6 +198,7 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
           hasMore = result.hasMore;
         }
       }
+      checkExport();
       await exportTripReport(data, title, format);
     } catch (failure) {
       Alert.alert('Export unavailable', failure.message);
@@ -194,7 +218,10 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
             text: 'Archive',
             onPress: async () => {
               try {
-                await tripService.deleteTrip(row.tripId);
+                await tripService.deleteTrip(row.tripId, {
+                  workspaceId: scope,
+                  selectedRows: [row],
+                });
                 await reload();
               } catch (failure) {
                 Alert.alert('Archive failed', failure.message);
@@ -203,15 +230,17 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
           },
         ],
       ),
-    [reload],
+    [reload, scope],
   );
   const archiveSelected = () => {
-    const tripIds = [
-      ...new Set([...selectedRecords.current.values()].map(row => row.tripId)),
-    ];
+    const byTrip = new Map();
+    for (const row of selectedRecords.current.values()) {
+      if (!byTrip.has(row.tripId)) byTrip.set(row.tripId, []);
+      byTrip.get(row.tripId).push(row);
+    }
     Alert.alert(
       'Archive selected vehicle trips',
-      `Archive ${tripIds.length} vehicle trip(s), including every pair in those trips? This can include pairs outside the current party filter. Restore them from Archive.`,
+      `Archive ${byTrip.size} vehicle trip(s), including every pair in those trips? This can include pairs outside the current party filter. Restore them from Archive.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -220,8 +249,11 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
             setBusy(true);
             let count = 0;
             try {
-              for (const id of tripIds) {
-                await tripService.deleteTrip(id);
+              for (const [id, selectedRows] of byTrip) {
+                await tripService.deleteTrip(id, {
+                  workspaceId: scope,
+                  selectedRows,
+                });
                 count++;
               }
             } catch (failure) {
@@ -487,6 +519,8 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
               : rows.length
               ? 'Updating entries…'
               : 'Loading entries…'
+            : pendingRefresh
+            ? 'Entries changed · Refresh to review'
             : preview
             ? 'Saved entries · Connect to update and edit'
             : `${rows.length} entries on this page`}

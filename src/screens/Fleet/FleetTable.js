@@ -22,7 +22,7 @@ import TextInput from '../../components/AppTextInput';
 import { useTheme } from '../../hooks/useTheme';
 import { openFleetMedia } from '../../services/fleet';
 import FleetPicker from './FleetPicker';
-import { choices, filtered, monthsOf, rupees, totalRows } from './ledger';
+import { choices, filtered, monthsOf, rupees } from './ledger';
 import { sections } from './FleetLinks';
 
 const facetsByPage = {
@@ -52,6 +52,7 @@ const note = ['note', 'Note', 225];
 const columns = {
   repairs: [
     vehicle,
+    ['entryDate', 'Repair date', 124],
     common[0],
     media,
     note,
@@ -61,6 +62,7 @@ const columns = {
   ],
   drivers: [
     driver,
+    ['entryDate', 'Entry date', 124],
     common[0],
     ['kind', 'Type', 112],
     media,
@@ -150,6 +152,9 @@ const DataRow = memo(function DataRow({ item, page, index }) {
   const { colors, isDark } = useTheme();
   const tint = isDark ? '#A9DDFD' : sections[page].color;
   const row = item?.row;
+  const deductionColor = isDark ? '#FFBBAF' : '#A02A13';
+  const amountColor =
+    item?.category === 'deduction' ? deductionColor : colors.text;
   const borderColor = isDark ? '#535B61' : '#CFD7DF';
   const backgroundColor = !row
     ? sections[page].color
@@ -160,13 +165,14 @@ const DataRow = memo(function DataRow({ item, page, index }) {
     <View style={[styles.row, { backgroundColor, borderColor }]}>
       {columns[page].map(([field, label, width]) => {
         const money = field === 'amount';
-        const deduction = item?.category === 'deduction';
         const value = !row
           ? label
           : field === 'remainingPaise'
           ? rupees(row.remainingPaise)
           : money
-          ? rupees(deduction ? -item.paise : item.paise)
+          ? rupees(item.paise)
+          : field === 'entryDate'
+          ? item.date || '—'
           : row[field] || '—';
         return (
           <View key={field} style={[styles.cell, { width, borderColor }]}>
@@ -178,15 +184,7 @@ const DataRow = memo(function DataRow({ item, page, index }) {
                 style={[
                   row ? styles.value : styles.heading,
                   money && styles.money,
-                  {
-                    color: !row
-                      ? '#FFFFFF'
-                      : money && deduction
-                      ? isDark
-                        ? '#FFBBAF'
-                        : '#A02A13'
-                      : colors.text,
-                  },
+                  row && { color: money ? amountColor : colors.text },
                 ]}
               >
                 {value}
@@ -208,9 +206,11 @@ export default function FleetTable({
   setSearch,
   facets,
   setFacets,
+  syncLabel,
 }) {
   const { colors, isDark } = useTheme();
   const color = sections[page].color;
+  const clearColor = isDark ? '#A9DDFD' : color;
   const query = useDeferredValue(search);
   const list = useRef(null);
   const options = useMemo(
@@ -226,12 +226,6 @@ export default function FleetTable({
     () => filtered(rows, { month, query, facets }),
     [rows, month, query, facets],
   );
-  const sums = useMemo(() => totalRows(matches), [matches]);
-  const total = {
-    repairs: sums.repair,
-    drivers: sums.driver,
-    bills: sums.billed,
-  }[page];
   const reset = () => {
     setSearch('');
     setFacets({});
@@ -248,31 +242,20 @@ export default function FleetTable({
   }, [query, facets, month]);
   return (
     <>
-      <View style={[styles.total, { backgroundColor: color }]}>
-        <View style={styles.line}>
-          <Text style={styles.heading}>
-            {page === 'drivers'
-              ? 'Net driver'
-              : page === 'bills'
-              ? 'Gross billed'
-              : 'Repair cost'}{' '}
-            · {matches.length}{' '}
-            {page === 'bills'
-              ? matches.length === 1
-                ? 'Bill'
-                : 'Bills'
-              : matches.length === 1
-              ? 'Entry'
-              : 'Entries'}
-          </Text>
-          <Text style={styles.amount}>{rupees(total)}</Text>
-        </View>
-        {page === 'drivers' && (
-          <Text style={styles.detail}>
-            Advances {rupees(sums.advance)} · Payments {rupees(sums.payment)} ·
-            Deductions {rupees(sums.deduction)}
-          </Text>
-        )}
+      <View style={[styles.line, { backgroundColor: colors.surface }]}>
+        <Text style={[styles.hint, { color: colors.textSecondary }]}>
+          {syncLabel}
+        </Text>
+        <Text style={[styles.hint, { color: colors.textSecondary }]}>
+          {matches.length}{' '}
+          {page === 'bills'
+            ? matches.length === 1
+              ? 'Bill'
+              : 'Bills'
+            : matches.length === 1
+            ? 'Entry'
+            : 'Entries'}
+        </Text>
       </View>
       <View style={styles.controls}>
         <View
@@ -302,12 +285,7 @@ export default function FleetTable({
               style={styles.action}
               onPress={reset}
             >
-              <Text
-                style={[
-                  styles.buttonLabel,
-                  { color: isDark ? '#A9DDFD' : color },
-                ]}
-              >
+              <Text style={[styles.buttonLabel, { color: clearColor }]}>
                 Clear all
               </Text>
             </TouchableOpacity>
@@ -321,7 +299,7 @@ export default function FleetTable({
           style={styles.filterBar}
         >
           <FleetPicker
-            title="Dispatch month"
+            title={page === 'bills' ? 'Dispatch month' : 'Entry month'}
             all="All months"
             icon="calendar-month-outline"
             options={months}
@@ -397,7 +375,6 @@ export default function FleetTable({
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   controls: { paddingHorizontal: 12, gap: 7, paddingVertical: 8 },
-  total: { paddingHorizontal: 16, paddingVertical: 10, gap: 4 },
   heading: {
     fontSize: 12,
     fontWeight: '700',
@@ -405,19 +382,14 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   line: {
+    paddingHorizontal: 14,
+    paddingTop: 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: 6,
   },
-  amount: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    fontVariant: ['tabular-nums'],
-  },
-  detail: { fontSize: 11, lineHeight: 16, color: '#FFFFFF' },
   hint: { fontSize: 11 },
   filters: { gap: 6 },
   filterBar: { flexGrow: 0 },

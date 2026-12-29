@@ -5,6 +5,7 @@ import { View, TouchableOpacity, Pressable, StyleSheet, FlatList, ActivityIndica
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { customerService } from '../../config/firebase';
 import { useTheme } from '../../hooks/useTheme';
+import { useWorkspaceRefresh } from '../../hooks/useWorkspaceRefresh';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -40,6 +41,9 @@ const CustomerList = () => {
     }
   }, []);
 
+  useWorkspaceRefresh('customers', loadCustomers, error, () => {
+    setCustomers([]); setSelectedCustomer(null); setMenuVisible(false);
+  });
   useFocusEffect(useCallback(() => {
     loadCustomers();
     return () => { request.current++; };

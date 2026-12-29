@@ -6,6 +6,7 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { vehicleTripService } from '../../config/firebase';
 import { useTheme } from '../../hooks/useTheme';
+import { useWorkspaceRefresh } from '../../hooks/useWorkspaceRefresh';
 import { parseTripDate } from '../../utils/tripData';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -45,6 +46,7 @@ const VehicleList = () => {
     }
   }, []);
 
+  useWorkspaceRefresh('trips', loadVehicles, error, () => setVehicles([]));
   useFocusEffect(
     useCallback(() => {
       loadVehicles();

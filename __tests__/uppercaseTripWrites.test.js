@@ -164,6 +164,19 @@ test('the PDF save path receives the committed trip even when a draft retries', 
   expect(transaction.set).toHaveBeenCalledTimes(writes);
 });
 
+test('archiving never overwrites an existing archive, replay never revives a deleted trip', async () => {
+  await tripService.addTrip(trip, 'owner');
+  const active = root + 'tripEntries/' + trip.clientId;
+  const archived = root + 'archivedTrips/' + trip.clientId;
+  records.set(archived, {old: true});
+  await expect(tripService.deleteTrip(trip.clientId)).rejects.toThrow(/already uses/);
+  expect(records.get(archived)).toEqual({old:true});
+  expect(records.has(active)).toBe(true);
+  records.delete(active);
+  await expect(tripService.addTrip(trip, 'owner')).rejects.toThrow(/archived/);
+  expect(records.has(active)).toBe(false);
+});
+
 test('archiving and restoring legacy mixed-case content normalize text without losing its party identity', async () => {
   const legacy = {
     ...trip,
