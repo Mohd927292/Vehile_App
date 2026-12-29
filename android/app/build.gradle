@@ -6,6 +6,11 @@ apply plugin: 'com.google.gms.google-services'
 // Load keystore properties
 def keystorePropertiesFile = rootProject.file("release-signing.properties")
 def keystoreProperties = new Properties()
+def rankClient = new Properties()
+def rankClientFile = rootProject.file('rank-client.properties')
+if (rankClientFile.exists()) {
+    rankClientFile.withInputStream { rankClient.load(it) }
+}
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 }
@@ -98,8 +103,9 @@ android {
         applicationId "com.rna.vehicle_details_v2"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 9
-        versionName "1.8"
+        versionCode 10
+        versionName "1.9"
+        buildConfigField "String", "RANK_AUTH_KEY", "\"${rankClient.getProperty('rankAuthKey', '')}\""
     }
     signingConfigs {
         debug {

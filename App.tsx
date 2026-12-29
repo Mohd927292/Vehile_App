@@ -29,6 +29,7 @@ import {
   serverTimestamp,
 } from '@react-native-firebase/firestore';
 import { WorkspaceContext } from './src/context/WorkspaceContext';
+import { resetRankAccess } from './src/screens/Fleet/session';
 import { activateWorkspace, LEGACY_WORKSPACE } from './src/services/workspace';
 import { ThemeProvider } from './src/theme/ThemeContext';
 import { useTheme } from './src/hooks/useTheme';
@@ -176,6 +177,7 @@ function AppSession() {
   useEffect(() => {
     const pendingRequest = accessRequest;
     const unsubscribe = onAuthStateChanged(getAuth(), nextUser => {
+      resetRankAccess();
       setUser(nextUser);
       if (nextUser) {
         void checkAccess(nextUser);
@@ -198,10 +200,11 @@ function AppSession() {
     (target: Workspace) => {
       if (!member || (member.role !== 'admin' && target.id !== member.id))
         return;
+      if (target.id !== workspace?.id) resetRankAccess();
       activateWorkspace(target.id);
       setWorkspace(target);
     },
-    [member],
+    [member, workspace?.id],
   );
 
   if (!themeReady || initializing || access === 'checking') {
@@ -265,6 +268,17 @@ function AppSession() {
             {user ? (
               <>
                 <Stack.Screen name="Home" component={HomeScreen} />
+                {member?.active === true &&
+                  member.role === 'admin' &&
+                  member.id === user.uid &&
+                  workspace?.id === user.uid && (
+                    <Stack.Screen
+                      name="Fleet"
+                      getComponent={() =>
+                        require('./src/screens/Fleet/FleetScreen').default
+                      }
+                    />
+                  )}
                 <Stack.Screen name="TripEntry" component={TripEntryScreen} />
                 <Stack.Screen name="VehicleList" component={VehicleList} />
                 <Stack.Screen

@@ -21,6 +21,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { tripService } from '../config/firebase';
 import { useTheme } from '../hooks/useTheme';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { canOpenRank } from '../screens/Fleet/FleetLinks';
 import { useDebounce } from '../hooks/useDebounce';
 import { useTripTableData } from '../hooks/useTripTableData';
 import {
@@ -44,7 +45,8 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useTheme();
   const gridColor = isDark ? '#60666F' : '#C6CDD4';
-  const { readOnly, user } = useWorkspace();
+  const workspace = useWorkspace();
+  const { readOnly, user } = workspace;
   const scope = useRef(getWorkspaceId()).current;
   const [busy, setBusy] = useState(false),
     [search, setSearch] = useState(''),
@@ -333,6 +335,30 @@ export default function TripTable({ title, vehicleNo, partyId, month }) {
             entries shown
           </Text>
         </View>
+        {canOpenRank(workspace) && (!partyId || !!title) && (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={
+              partyId
+                ? 'Rank bills for this exact destination'
+                : vehicleNo
+                ? 'Rank bills for this exact vehicle'
+                : 'All Rank bills'
+            }
+            onPress={() =>
+              navigation.navigate('Fleet', {
+                page: 'bills',
+                vehicleNo,
+                destination: partyId ? title : undefined,
+                month,
+              })
+            }
+            style={styles.action}
+          >
+            <Icon name="file-chart-outline" size={22} color="white" />
+            <Text style={{ fontSize: 10, color: 'white' }}>Rank bills</Text>
+          </TouchableOpacity>
+        )}
       </View>
       <View style={[styles.toolbar, { backgroundColor: colors.surface }]}>
         <TextInput

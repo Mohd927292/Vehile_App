@@ -85,4 +85,5 @@ firestore-debug.log
 firebase-debug.log
 
 release-signing.properties
+android/rank-client.properties
 *.p12
