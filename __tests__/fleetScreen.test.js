@@ -1,6 +1,13 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
-import { AppState, Text, TextInput, TouchableOpacity } from 'react-native';
+import {
+  AppState,
+  FlatList,
+  ScrollView,
+  Text,
+  TextInput,
+  TouchableOpacity,
+} from 'react-native';
 import FleetScreen from '../src/screens/Fleet/FleetScreen';
 import FleetLinks from '../src/screens/Fleet/FleetLinks';
 import { useWorkspace } from '../src/context/WorkspaceContext';
@@ -266,6 +273,75 @@ test('foreground refresh retains filter, hides stale rows and reports a failed f
   loadFleet.mockRejectedValueOnce(new Error('Rank access removed'));
   await click('Refresh Rank');
   expect(view()).toContain('RANK ACCESS REMOVED');
+  expect(view()).not.toContain('TEST RECEIPT');
+});
+
+test('file picker return restores scroll only after rechecking access in the same table', async () => {
+  let changed;
+  jest
+    .spyOn(AppState, 'addEventListener')
+    .mockImplementation((type, callback) => {
+      if (type === 'change') changed = callback;
+      return { remove: jest.fn() };
+    });
+  const horizontal = () =>
+    tree.root
+      .findAllByType(ScrollView)
+      .find(el => el.props.directionalLockEnabled);
+  const vertical = () => tree.root.findByType(FlatList);
+  await render('repairs');
+  const scroll = { nativeEvent: { contentOffset: { x: 235, y: 321 } } };
+  act(() => {
+    horizontal().props.onScroll(scroll);
+    vertical().props.onScroll(scroll);
+  });
+  await act(async () => changed('background'));
+  expect(view()).not.toContain('TEST RECEIPT');
+  expect(horizontal()).toBeUndefined();
+  let finish;
+  loadFleet.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finish = resolve;
+      }),
+  );
+  await act(async () => changed('active'));
+  expect(horizontal()).toBeUndefined();
+  await act(async () => finish(dataset));
+  expect(horizontal().props.contentOffset).toEqual({ x: 235, y: 0 });
+  expect(vertical().props.contentOffset).toEqual({ x: 0, y: 321 });
+  await act(async () =>
+    tree.root.findByType(TextInput).props.onChangeText('receipt'),
+  );
+  await act(async () => changed('background'));
+  await act(async () => changed('active'));
+  expect(vertical().props.contentOffset.y).toBe(0);
+  await click('Driver payments');
+  expect(horizontal().props.contentOffset.x).toBe(0);
+  expect(vertical().props.contentOffset.y).toBe(0);
+  await click('Vehicle repairs');
+  expect(horizontal().props.contentOffset.x).toBe(0);
+});
+
+test('a denied attachment clears rows and rejects a late refresh', async () => {
+  await render('repairs');
+  let finish;
+  loadFleet.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finish = resolve;
+      }),
+  );
+  await act(async () => {
+    find('Refresh Rank').props.onPress();
+  });
+  openFleetMedia.mockRejectedValueOnce(
+    Object.assign(new Error('Rank access changed'), { status: 403 }),
+  );
+  await click('Save Voice B123');
+  expect(view()).toContain('RANK ACCESS CHANGED');
+  expect(view()).not.toContain('TEST RECEIPT');
+  await act(async () => finish(dataset));
   expect(view()).not.toContain('TEST RECEIPT');
 });
 

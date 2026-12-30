@@ -9,7 +9,9 @@ const empty = { progress: 0, message: '', data: null };
 export default function useRankData(navigation, email, bills) {
   const [state, setState] = useState(empty);
   const refresh = useRef(null);
+  const invalidate = useRef(null);
   const reload = useCallback(() => refresh.current?.(), []);
+  const onDenied = useCallback(error => invalidate.current?.(error), []);
   useEffect(() => {
     if (!email) {
       setState(empty);
@@ -94,6 +96,12 @@ export default function useRankData(navigation, email, bills) {
       clear();
       return check(true);
     };
+    invalidate.current = error => {
+      clear();
+      last = undefined;
+      data = undefined;
+      setState({ ...empty, email, bills, message: error.message });
+    };
     const blur = navigation.addListener?.('blur', () => {
       focused = false;
       hide();
@@ -116,6 +124,7 @@ export default function useRankData(navigation, email, bills) {
       disposed = true;
       clear();
       refresh.current = null;
+      invalidate.current = null;
       blur?.();
       focus?.();
       app.remove();
@@ -123,5 +132,5 @@ export default function useRankData(navigation, email, bills) {
   }, [navigation, email, bills]);
   const current =
     state.email === email && state.bills === bills ? state : empty;
-  return { ...current, reload };
+  return { ...current, reload, onDenied };
 }

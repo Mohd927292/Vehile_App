@@ -103,8 +103,8 @@ android {
         applicationId "com.rna.vehicle_details_v2"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 12
-        versionName "2.0.1"
+        versionCode 13
+        versionName "2.0.2"
         buildConfigField "String", "RANK_AUTH_KEY", "\"${rankClient.getProperty('rankAuthKey', '')}\""
     }
     signingConfigs {

@@ -172,7 +172,10 @@ function RankWorkspace({ navigation, route }) {
   const sessionChange = useRef(false);
   const color = sections[page].color;
   const needsBills = page === 'bills';
-  const { data, progress, message, label, reload } = useRankData(
+  // Android's document picker backgrounds the app. Keep only offsets while
+  // the table is unmounted and access is checked again on return.
+  const position = useRef({ x: 0, y: 0 });
+  const { data, progress, message, label, reload, onDenied } = useRankData(
     navigation,
     email,
     needsBills,
@@ -197,6 +200,7 @@ function RankWorkspace({ navigation, route }) {
     sessionChange.current = true;
     setConnecting(true);
     setEmail(null);
+    position.current = { x: 0, y: 0 };
     setMessage('');
     setMonth('');
     setSearch('');
@@ -227,6 +231,7 @@ function RankWorkspace({ navigation, route }) {
     if (id === page) return;
     Keyboard.dismiss();
     setPage(id);
+    position.current = { x: 0, y: 0 };
     setMonth('');
     setSearch('');
     setFacets({});
@@ -311,6 +316,8 @@ function RankWorkspace({ navigation, route }) {
           ) : (
             <FleetTable
               key={page}
+              position={position.current}
+              onDenied={onDenied}
               page={page}
               rows={needsBills ? data : data[page]}
               syncLabel={label}
@@ -329,7 +336,10 @@ function RankWorkspace({ navigation, route }) {
 }
 
 export default function FleetScreen(props) {
-  return canOpenRank(useWorkspace()) ? <RankWorkspace {...props} /> : null;
+  const workspace = useWorkspace();
+  return canOpenRank(workspace) ? (
+    <RankWorkspace key={workspace.user.uid} {...props} />
+  ) : null;
 }
 
 const styles = StyleSheet.create({

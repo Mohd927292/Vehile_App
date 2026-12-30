@@ -84,7 +84,7 @@ const columns = {
 };
 const keyFor = item => item.id;
 
-function Attachments({ row, tint, text }) {
+function Attachments({ row, tint, text, onDenied }) {
   const [busy, setBusy] = useState('');
   const lock = useRef(false);
   const open = async (kind, save) => {
@@ -94,6 +94,10 @@ function Attachments({ row, tint, text }) {
     try {
       await openFleetMedia(row, kind, save);
     } catch (error) {
+      if (error.status === 403) {
+        onDenied(error);
+        return;
+      }
       Alert.alert(
         'File unavailable',
         error.message || 'Check your connection and try again.',
@@ -148,7 +152,7 @@ function Attachments({ row, tint, text }) {
     });
 }
 
-const DataRow = memo(function DataRow({ item, page, index }) {
+const DataRow = memo(function DataRow({ item, page, index, onDenied }) {
   const { colors, isDark } = useTheme();
   const tint = isDark ? '#A9DDFD' : sections[page].color;
   const row = item?.row;
@@ -177,7 +181,12 @@ const DataRow = memo(function DataRow({ item, page, index }) {
         return (
           <View key={field} style={[styles.cell, { width, borderColor }]}>
             {row && field === 'media' ? (
-              <Attachments row={row} tint={tint} text={colors.text} />
+              <Attachments
+                row={row}
+                tint={tint}
+                text={colors.text}
+                onDenied={onDenied}
+              />
             ) : (
               <Text
                 selectable={!!row}
@@ -199,6 +208,8 @@ const DataRow = memo(function DataRow({ item, page, index }) {
 
 export default function FleetTable({
   page,
+  position,
+  onDenied,
   rows,
   month,
   onMonth,
@@ -213,6 +224,23 @@ export default function FleetTable({
   const clearColor = isDark ? '#A9DDFD' : color;
   const query = useDeferredValue(search);
   const list = useRef(null);
+  const [origin] = useState(() => ({
+    horizontal: { x: position.x, y: 0 },
+    vertical: { x: 0, y: position.y },
+  }));
+  const filtersAtMount = useRef({ query, month, facets });
+  const rememberX = useCallback(
+    ({ nativeEvent: { contentOffset } }) => {
+      position.x = Math.max(0, contentOffset.x);
+    },
+    [position],
+  );
+  const rememberY = useCallback(
+    ({ nativeEvent: { contentOffset } }) => {
+      position.y = Math.max(0, contentOffset.y);
+    },
+    [position],
+  );
   const options = useMemo(
     () =>
       facetsByPage[page].map(field => ({
@@ -234,12 +262,24 @@ export default function FleetTable({
   const active = !!search || !!month || Object.values(facets).some(Boolean);
   const width = columns[page].reduce((sum, column) => sum + column[2], 0);
   const renderItem = useCallback(
-    ({ item, index }) => <DataRow item={item} page={page} index={index} />,
-    [page],
+    ({ item, index }) => (
+      <DataRow item={item} page={page} index={index} onDenied={onDenied} />
+    ),
+    [page, onDenied],
   );
   useEffect(() => {
+    const previous = filtersAtMount.current;
+    if (
+      previous.query === query &&
+      previous.month === month &&
+      previous.facets === facets
+    ) {
+      return;
+    }
+    filtersAtMount.current = { query, month, facets };
+    position.y = 0;
     list.current?.scrollToOffset({ offset: 0, animated: false });
-  }, [query, facets, month]);
+  }, [query, facets, month, position]);
   return (
     <>
       <View style={[styles.line, { backgroundColor: colors.surface }]}>
@@ -348,6 +388,9 @@ export default function FleetTable({
         <ScrollView
           horizontal
           directionalLockEnabled
+          contentOffset={origin.horizontal}
+          onScroll={rememberX}
+          scrollEventThrottle={32}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           style={styles.fill}
@@ -356,6 +399,9 @@ export default function FleetTable({
             <DataRow page={page} />
             <FlatList
               ref={list}
+              contentOffset={origin.vertical}
+              onScroll={rememberY}
+              scrollEventThrottle={32}
               keyboardDismissMode="on-drag"
               keyboardShouldPersistTaps="handled"
               data={matches}

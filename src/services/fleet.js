@@ -289,6 +289,14 @@ export async function openFleetMedia(row, media, save = false) {
     await bridge.open(token, row.billId, row.kind, media, save);
   } catch (error) {
     if (error.code === 'FLEET_CANCELLED') return false;
+    if (error.code === 'FLEET_DENIED') {
+      assertCurrent(ref);
+      ref.pages = {};
+      bridge?.reset();
+      const denied = new Error('Rank access changed. Check your sign-in.');
+      denied.status = 403;
+      throw denied;
+    }
     throw new Error(
       'Could not verify or open this attachment. Check your Rank access and retry.',
     );

@@ -239,6 +239,22 @@ test('only rows in the current authorized snapshot can open or download files', 
   expect(mockOpen).toHaveBeenCalledTimes(2);
 });
 
+test('a denied attachment request also expires the cached table immediately', async () => {
+  const row = { billId: 'b1', kind: 'repair', photo: true, audio: true };
+  global.fetch.mockResolvedValueOnce(
+    reply({ rows: [row], nextCursor: null, version: 'same' }),
+  );
+  await loadFleet();
+  mockReset.mockClear();
+  mockOpen.mockRejectedValueOnce({ code: 'FLEET_DENIED' });
+  await expect(openFleetMedia(row, 'audio', true)).rejects.toMatchObject({
+    status: 403,
+  });
+  expect(mockReset).toHaveBeenCalledTimes(1);
+  await expect(openFleetMedia(row, 'photo')).rejects.toThrow('Entry changed');
+  expect(mockOpen).toHaveBeenCalledTimes(1);
+});
+
 test('revoked access clears previews and blocks even a pending tap when the gateway sends no JSON', async () => {
   const row = { billId: 'b1', kind: 'payment', audio: true };
   const page = { rows: [row], nextCursor: null, version: 'same' };

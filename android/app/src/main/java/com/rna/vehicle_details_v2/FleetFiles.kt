@@ -31,11 +31,11 @@ class FleetPackage : ReactPackage {
         emptyList()
 }
 
-private const val SAVE_FILE = 41723
 private const val LIMIT = 5 * 1024 * 1024
 private const val ENDPOINT = "https://rank-fleet-api-909048811451.asia-south1.run.app/media"
 
-private data class Download(val bytes: ByteArray, val epoch: Int, val promise: Promise)
+private data class Download(val bytes: ByteArray, val epoch: Int, val promise: Promise, val code: Int)
+private class AccessChanged : Exception()
 
 private fun digest(algorithm: String, bytes: ByteArray) =
     MessageDigest.getInstance(algorithm).digest(bytes).joinToString("") { "%02x".format(it) }
@@ -47,22 +47,32 @@ class FleetFiles(private val context: ReactApplicationContext) :
     private val epoch = AtomicInteger(0)
     private var dialog: AlertDialog? = null
     private var save: Download? = null
+    private var nextSave = 0
     private val listener = object : BaseActivityEventListener() {
         override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
-            if (requestCode != SAVE_FILE) return
             val transfer = save ?: return
+            if (requestCode != transfer.code) return
             save = null
             val uri = data?.data
-            if (resultCode != Activity.RESULT_OK || uri?.scheme != "content") {
+            if (resultCode != Activity.RESULT_OK || uri?.scheme != "content" ||
+                uri.authority.isNullOrBlank() || epoch.get() != transfer.epoch) {
                 transfer.promise.reject("FLEET_CANCELLED", "Download cancelled.")
                 return
             }
             worker.execute {
                 try {
                     check(epoch.get() == transfer.epoch)
-                    requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use {
-                        it.write(transfer.bytes)
+                    requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use { output ->
+                        var offset = 0
+                        while (offset < transfer.bytes.size) {
+                            check(epoch.get() == transfer.epoch)
+                            val count = minOf(65536, transfer.bytes.size - offset)
+                            output.write(transfer.bytes, offset, count)
+                            offset += count
+                        }
+                        output.flush()
                     }
+                    check(epoch.get() == transfer.epoch)
                     transfer.promise.resolve(null)
                 } catch (_: Exception) {
                     transfer.promise.reject("FLEET_SAVE", "Could not save this file.")
@@ -132,12 +142,16 @@ class FleetFiles(private val context: ReactApplicationContext) :
                         val activity = requireNotNull(context.currentActivity)
                         check(!activity.isFinishing && !activity.isDestroyed && current == epoch.get() && save == null)
                         if (download) {
-                            save = Download(bytes, current, promise)
+                            // A picker response from a disconnected session must
+                            // never select the destination of a newer download.
+                            val code = 41723 + nextSave
+                            nextSave = (nextSave + 1) % 1024
+                            save = Download(bytes, current, promise, code)
                             val name = "RANK_${kind.uppercase()}_${System.currentTimeMillis()}.$extension"
                             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
                                 .addCategory(Intent.CATEGORY_OPENABLE).setType(mime)
                                 .putExtra(Intent.EXTRA_TITLE, name)
-                            activity.startActivityForResult(intent, SAVE_FILE)
+                            activity.startActivityForResult(intent, code)
                         } else {
                             dialog?.dismiss()
                             val view = if (player != null) controls(activity, player) else
@@ -164,6 +178,8 @@ class FleetFiles(private val context: ReactApplicationContext) :
                         promise.reject("FLEET_OPEN", "Could not open this file.")
                     }
                 }
+            } catch (_: AccessChanged) {
+                promise.reject("FLEET_DENIED", "Rank access changed.")
             } catch (_: Exception) {
                 promise.reject("FLEET_READ", "Could not load this file.")
             }
@@ -182,7 +198,9 @@ class FleetFiles(private val context: ReactApplicationContext) :
             conn.setRequestProperty("Authorization", "Bearer $token")
             conn.setRequestProperty("Content-Type", "application/json")
             conn.outputStream.use { it.write(payload.toString().toByteArray()) }
-            require(conn.responseCode == 200)
+            val status = conn.responseCode
+            if (status == 401 || status == 403) throw AccessChanged()
+            require(status == 200)
             val result = ByteArrayOutputStream()
             val buffer = ByteArray(32768)
             conn.inputStream.use {
