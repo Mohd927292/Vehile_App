@@ -94,7 +94,7 @@ function Attachments({ row, tint, text, onDenied }) {
     try {
       await openFleetMedia(row, kind, save);
     } catch (error) {
-      if (error.status === 403) {
+      if (error.status === 403 || error.status === 401) {
         onDenied(error);
         return;
       }
@@ -208,6 +208,7 @@ const DataRow = memo(function DataRow({ item, page, index, onDenied }) {
 
 export default function FleetTable({
   page,
+  scoped,
   position,
   onDenied,
   rows,
@@ -243,11 +244,11 @@ export default function FleetTable({
   );
   const options = useMemo(
     () =>
-      facetsByPage[page].map(field => ({
+      (scoped ? [] : facetsByPage[page]).map(field => ({
         field,
         options: choices(rows, field),
       })),
-    [rows, page],
+    [rows, page, scoped],
   );
   const months = useMemo(() => monthsOf(rows), [rows]);
   const matches = useMemo(

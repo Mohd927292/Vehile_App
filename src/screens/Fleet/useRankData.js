@@ -6,14 +6,14 @@ import { prepareFleet, prepareRows } from './ledger';
 const interval = 45000;
 const empty = { progress: 0, message: '', data: null };
 
-export default function useRankData(navigation, email, bills) {
+export default function useRankData(navigation, owner, bills) {
   const [state, setState] = useState(empty);
   const refresh = useRef(null);
   const invalidate = useRef(null);
   const reload = useCallback(() => refresh.current?.(), []);
   const onDenied = useCallback(error => invalidate.current?.(error), []);
   useEffect(() => {
-    if (!email) {
+    if (!owner) {
       setState(empty);
       return;
     }
@@ -44,7 +44,7 @@ export default function useRankData(navigation, email, bills) {
       const valid = () => visible() && active === controller;
       const onProgress = count => {
         if (valid() && !last) {
-          setState({ ...empty, email, bills, progress: count });
+          setState({ ...empty, owner, bills, progress: count });
         }
       };
       if (force) {
@@ -71,7 +71,7 @@ export default function useRankData(navigation, email, bills) {
               minute: '2-digit',
             })
           : 'Refresh for changes';
-        setState({ ...empty, email, bills, data, label });
+        setState({ ...empty, owner, bills, data, label });
         if (response.version) timer = setTimeout(() => check(), interval);
       } catch (error) {
         if (!valid()) return;
@@ -79,7 +79,7 @@ export default function useRankData(navigation, email, bills) {
         data = undefined;
         setState({
           ...empty,
-          email,
+          owner,
           bills,
           message: error.message || 'Unable to read Rank Billing.',
         });
@@ -100,7 +100,7 @@ export default function useRankData(navigation, email, bills) {
       clear();
       last = undefined;
       data = undefined;
-      setState({ ...empty, email, bills, message: error.message });
+      setState({ ...empty, owner, bills, message: error.message });
     };
     const blur = navigation.addListener?.('blur', () => {
       focused = false;
@@ -129,8 +129,8 @@ export default function useRankData(navigation, email, bills) {
       focus?.();
       app.remove();
     };
-  }, [navigation, email, bills]);
+  }, [navigation, owner, bills]);
   const current =
-    state.email === email && state.bills === bills ? state : empty;
+    state.owner === owner && state.bills === bills ? state : empty;
   return { ...current, reload, onDenied };
 }

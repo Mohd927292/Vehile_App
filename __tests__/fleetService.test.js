@@ -1,27 +1,24 @@
 const mockReset = jest.fn();
 const mockOpen = jest.fn();
+const mockGetIdToken = jest.fn();
 const mockWorkspace = jest.fn();
 jest.mock('react-native', () => ({
   NativeModules: {
     FleetFiles: {
-      rankAuthKey: 'fixture',
-      signingCertificate: 'fixture',
-      appId: 'fixture',
       reset: mockReset,
       open: mockOpen,
     },
   },
 }));
 jest.mock('@react-native-firebase/auth', () => ({
+  getIdToken: user => mockGetIdToken(user),
   getAuth: () => ({ currentUser: { uid: 'owner' } }),
 }));
 jest.mock('../src/services/workspace', () => ({
   getWorkspaceId: () => mockWorkspace(),
 }));
 const {
-  rankLogin,
   rankLogout,
-  rankSession,
   loadFleet,
   loadRankBills,
   openFleetMedia,
@@ -30,17 +27,10 @@ const beforeFetch = global.fetch;
 function reply(data, status = 200) {
   return { ok: status === 200, status, json: async () => data };
 }
-const login = {
-  idToken: 'rank-session',
-  refreshToken: 'r',
-  email: 'sample@example.test',
-  localId: 'rank',
-  expiresIn: '3600',
-};
-beforeEach(async () => {
+beforeEach(() => {
   mockWorkspace.mockReturnValue('owner');
-  global.fetch = jest.fn().mockResolvedValueOnce(reply(login));
-  await rankLogin('sample@example.test', 'MixedCase!');
+  mockGetIdToken.mockResolvedValue('trip-token');
+  global.fetch = jest.fn();
 });
 afterEach(async () => {
   await rankLogout();
@@ -48,7 +38,7 @@ afterEach(async () => {
   jest.clearAllMocks();
   jest.useRealTimers();
 });
-test('credentials stay on the identity endpoint, the Rank snapshot spans all pages', async () => {
+test('TripTrack sign-in covers all Rank pages without separate credentials', async () => {
   global.fetch
     .mockResolvedValueOnce(
       reply({ rows: [], nextCursor: null, billsCursor: 'same-time' }),
@@ -63,16 +53,16 @@ test('credentials stay on the identity endpoint, the Rank snapshot spans all pag
   const { rows } = await loadRankBills();
   expect(rows.map(row => row.billId)).toEqual(['a', 'b']);
   const calls = global.fetch.mock.calls;
-  expect(calls[0][0]).toContain('identitytoolkit.googleapis.com/');
-  expect(JSON.parse(calls[0][1].body).password).toBe('MixedCase!');
-  expect(JSON.parse(calls[2][1].body)).toEqual({});
-  expect(JSON.parse(calls[3][1].body).cursor).toBe('page2');
-  for (const [url, req] of calls.slice(1)) {
+  expect(calls).toHaveLength(3);
+  expect(mockGetIdToken).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(calls[1][1].body)).toEqual({});
+  expect(JSON.parse(calls[2][1].body).cursor).toBe('page2');
+  for (const [url, req] of calls) {
     expect(url).toMatch(
-      /^https:\/\/rank-fleet-api-[^.]+\.asia-south1\.run\.app\/(bills|list)$/,
+      /^https:\/\/rank-fleet-api-[^.]+\.asia-south1\.run\.app\/trip\/(bills|list)$/,
     );
-    expect(req.headers.Authorization).toBe('Bearer rank-session');
-    expect(req.body).not.toContain('MixedCase!');
+    expect(req.headers.Authorization).toBe('Bearer trip-token');
+    expect(req.body).not.toMatch(/password|email|trip-token/);
   }
 });
 test('duplicate pages or mismatched workspace cannot display or download records', async () => {
@@ -85,20 +75,20 @@ test('duplicate pages or mismatched workspace cannot display or download records
   mockWorkspace.mockReturnValue('other');
   await expect(openFleetMedia({ audio: true }, 'audio')).rejects.toThrow();
   expect(mockOpen).not.toHaveBeenCalled();
-  expect(await rankSession()).toBeNull();
+  await expect(loadFleet()).rejects.toThrow('session changed');
 });
 test('sign out while reading invalidates even a successful response', async () => {
   global.fetch.mockImplementationOnce(async () => {
     await rankLogout();
     return reply({ rows: [], nextCursor: null, billsCursor: 'one' });
   });
-  await expect(loadFleet()).rejects.toThrow('Sign in');
+  await expect(loadFleet()).rejects.toThrow('session changed');
 });
 test('a rejected bill page cannot be mistaken for a complete result', async () => {
   global.fetch
     .mockResolvedValueOnce(reply({ rows: [{ billId: 'a' }], nextCursor: 'n' }))
     .mockResolvedValueOnce(reply({}, 403));
-  await expect(loadRankBills()).rejects.toThrow('owner');
+  await expect(loadRankBills()).rejects.toThrow('administrator');
 });
 
 test('marker polling reuses exact snapshots, changes invalidate only dependent tables', async () => {
@@ -124,9 +114,7 @@ test('marker polling reuses exact snapshots, changes invalidate only dependent t
   expect((await loadRankBills()).rows).toEqual([]);
   expect(bills.rows).toEqual([{ billId: 'A' }]);
   expect((await loadFleet()).rows).toEqual([]);
-  expect(
-    global.fetch.mock.calls.slice(1).map(([url]) => url.split('/').pop()),
-  ).toEqual([
+  expect(global.fetch.mock.calls.map(([url]) => url.split('/').pop())).toEqual([
     'list',
     'bills',
     'changes',
@@ -144,13 +132,12 @@ test('access denial purges all cached pages, fresh logins and manual refresh nev
     .mockResolvedValueOnce(reply({}, 403))
     .mockResolvedValueOnce(reply(page))
     .mockResolvedValueOnce(reply(page))
-    .mockResolvedValueOnce(reply(login))
     .mockResolvedValueOnce(reply(page));
   const first = await loadFleet();
-  await expect(loadFleet()).rejects.toThrow('owner');
+  await expect(loadFleet()).rejects.toThrow('administrator');
   expect(await loadFleet()).not.toBe(first);
   await loadFleet({ force: true });
-  await rankLogin('sample@example.test', 'MixedCase!');
+  rankLogout();
   await loadFleet();
   expect(
     global.fetch.mock.calls.filter(([url]) => url.endsWith('/list')),
@@ -167,9 +154,9 @@ test('aborting during pagination stops page reads and keeps incomplete results o
   await expect(
     loadFleet({ signal: ctl.signal, onProgress: () => ctl.abort() }),
   ).rejects.toThrow('cancelled');
-  expect(global.fetch).toHaveBeenCalledTimes(2);
+  expect(global.fetch).toHaveBeenCalledTimes(1);
   expect((await loadFleet()).rows).toHaveLength(0);
-  expect(global.fetch.mock.calls[2][0]).toMatch(/\/list$/);
+  expect(global.fetch.mock.calls[1][0]).toMatch(/\/list$/);
 });
 
 test('legacy responses work without a version or a changes endpoint', async () => {
@@ -182,9 +169,12 @@ test('legacy responses work without a version or a changes endpoint', async () =
   await loadFleet();
   await loadFleet();
   await loadFleet();
-  expect(
-    global.fetch.mock.calls.slice(1).map(([url]) => url.split('/').pop()),
-  ).toEqual(['list', 'changes', 'list', 'list']);
+  expect(global.fetch.mock.calls.map(([url]) => url.split('/').pop())).toEqual([
+    'list',
+    'changes',
+    'list',
+    'list',
+  ]);
 });
 
 test('an old cached row removed out of band ages out even if the newest document never changed', async () => {
@@ -203,9 +193,11 @@ test('an old cached row removed out of band ages out even if the newest document
   expect(await loadFleet()).toBe(first);
   jest.advanceTimersByTime(60 * 1000);
   expect((await loadFleet()).rows).toEqual([]);
-  expect(
-    global.fetch.mock.calls.slice(1).map(([url]) => url.split('/').pop()),
-  ).toEqual(['list', 'changes', 'list']);
+  expect(global.fetch.mock.calls.map(([url]) => url.split('/').pop())).toEqual([
+    'list',
+    'changes',
+    'list',
+  ]);
 });
 
 test('only rows in the current authorized snapshot can open or download files', async () => {
@@ -217,7 +209,7 @@ test('only rows in the current authorized snapshot can open or download files', 
   await loadFleet();
   await expect(openFleetMedia(row, 'photo')).resolves.toBe(true);
   expect(mockOpen).toHaveBeenCalledWith(
-    login.idToken,
+    'trip-token',
     row.billId,
     row.kind,
     'photo',
@@ -226,7 +218,7 @@ test('only rows in the current authorized snapshot can open or download files', 
   mockOpen.mockRejectedValueOnce({ code: 'FLEET_CANCELLED' });
   await expect(openFleetMedia(row, 'audio', true)).resolves.toBe(false);
   expect(mockOpen).toHaveBeenCalledWith(
-    login.idToken,
+    'trip-token',
     row.billId,
     row.kind,
     'audio',
@@ -267,4 +259,25 @@ test('revoked access clears previews and blocks even a pending tap when the gate
   expect(mockReset).toHaveBeenCalledTimes(1);
   await expect(openFleetMedia(row, 'audio')).rejects.toThrow('Entry changed');
   expect(mockOpen).not.toHaveBeenCalled();
+});
+
+test('workspace reset wins while Firebase renews a token', async () => {
+  let done;
+  mockGetIdToken.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        done = resolve;
+      }),
+  );
+  const pending = loadFleet();
+  rankLogout();
+  done('late');
+  await expect(pending).rejects.toThrow('session changed');
+  expect(global.fetch).not.toHaveBeenCalled();
+});
+test('no token or expired session cannot make a delegated request', async () => {
+  mockGetIdToken.mockResolvedValueOnce(null);
+  await expect(loadFleet()).rejects.toMatchObject({ status: 401 });
+  expect(global.fetch).not.toHaveBeenCalled();
+  expect(mockReset).toHaveBeenCalled();
 });

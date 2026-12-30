@@ -1,16 +1,18 @@
 import { NativeModules } from 'react-native';
-import { getAuth } from '@react-native-firebase/auth';
+import { getAuth, getIdToken } from '@react-native-firebase/auth';
 import { getWorkspaceId } from './workspace';
 
-const root = 'https://rank-fleet-api-909048811451.asia-south1.run.app';
+const root = 'https://rank-fleet-api-909048811451.asia-south1.run.app/trip';
 const bridge = NativeModules.FleetFiles;
 // A head marker sees ordinary writes. Bound reuse even for an out-of-band
 // change to an older document that leaves both heads unchanged.
 const maxSnapshotAge = 30 * 60 * 1000;
-let generation = 0;
 let session = null;
 
-const expired = () => new Error('Sign in to Rank Billing again.');
+const expired = () =>
+  Object.assign(new Error('TripTrack session changed. Reopen this table.'), {
+    status: 401,
+  });
 function sameWorkspace(uid) {
   try {
     return (
@@ -21,10 +23,9 @@ function sameWorkspace(uid) {
   }
 }
 
-export async function rankLogout() {
+export function rankLogout() {
   if (session) session.pages = {};
   session = null;
-  generation++;
   bridge?.reset();
 }
 
@@ -34,16 +35,26 @@ function assertCurrent(ref) {
   }
 }
 
-export async function rankSession() {
-  if (session && !sameWorkspace(session.owner)) await rankLogout();
-  return session?.email || null;
+// Only the TripTrack session identifies the caller. The server verifies
+// membership and resolves the read-only Rank account on every request.
+function currentSession() {
+  const owner = getAuth().currentUser?.uid;
+  if (!sameWorkspace(owner)) {
+    rankLogout();
+    throw expired();
+  }
+  if (session?.owner !== owner) {
+    if (session) rankLogout();
+    session = { owner, pages: {} };
+  }
+  return session;
 }
 
 function checkAbort(signal) {
   if (signal?.aborted) throw new Error('Rank request cancelled.');
 }
 
-async function post(url, data, headers, auth = false, signal) {
+async function post(url, data, headers, signal) {
   checkAbort(signal);
   const controller = new AbortController();
   const cancel = () => controller.abort();
@@ -71,15 +82,9 @@ async function post(url, data, headers, auth = false, signal) {
     signal?.removeEventListener('abort', cancel);
   }
   if (!result.ok) {
-    if (auth)
-      throw new Error(
-        result.status === 429
-          ? 'Too many attempts. Try again later.'
-          : 'Check your Rank Billing email and password.',
-      );
     const message = {
-      401: 'Rank sign-in expired. Disconnect and sign in again.',
-      403: 'Use a Rank owner or administrator with financial and payment access.',
+      401: 'Your TripTrack session has expired. Sign in to TripTrack again.',
+      403: 'These entries require active administrator access.',
       409: 'Rank data changed or is incomplete. Refresh to try again.',
     }[result.status];
     const problem = new Error(
@@ -91,82 +96,26 @@ async function post(url, data, headers, auth = false, signal) {
   return body;
 }
 
-function authHeaders(type) {
-  if (!bridge?.rankAuthKey || !bridge?.signingCertificate) {
-    throw new Error('Install the signed TripTrack update to connect Rank.');
-  }
-  return {
-    'Content-Type': type,
-    'X-Android-Package': bridge.appId,
-    'X-Android-Cert': bridge.signingCertificate,
-  };
-}
-
-// Rank's Firebase Auth is independent. No email matching, permanent session,
-// credential on disk or secondary SDK auto-sign-in across workspace changes.
-export async function rankLogin(email, password) {
-  await rankLogout();
-  const attempt = generation;
-  const owner = getAuth().currentUser?.uid;
-  if (!sameWorkspace(owner)) throw expired();
-  const headers = authHeaders('application/json');
-  const data = await post(
-    'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' +
-      bridge.rankAuthKey,
-    JSON.stringify({ email: email.trim(), password, returnSecureToken: true }),
-    headers,
-    true,
-  );
-  if (
-    !data.idToken ||
-    !data.refreshToken ||
-    !data.email ||
-    !data.localId ||
-    attempt !== generation ||
-    !sameWorkspace(owner)
-  )
-    throw expired();
-  session = {
-    email: data.email,
-    uid: data.localId,
-    pages: {},
-    owner,
-    token: data.idToken,
-    refresh: data.refreshToken,
-    validUntil: Date.now() + (Number(data.expiresIn) - 120) * 1000,
-  };
-  return session.email;
-}
-
 async function accessToken(ref) {
   assertCurrent(ref);
-  if (Date.now() < ref.validUntil) return ref.token;
-  if (!ref.renewal) {
-    ref.renewal = (async () => {
-      const response = await post(
-        'https://securetoken.googleapis.com/v1/token?key=' + bridge.rankAuthKey,
-        'grant_type=refresh_token&refresh_token=' +
-          encodeURIComponent(ref.refresh),
-        authHeaders('application/x-www-form-urlencoded'),
-        true,
-      );
-      assertCurrent(ref);
-      if (
-        !response.id_token ||
-        response.user_id !== ref.uid ||
-        !response.refresh_token
+  let token;
+  try {
+    token = await getIdToken(getAuth().currentUser);
+  } catch (error) {
+    if (
+      ['auth/network-request-failed', 'auth/too-many-requests'].includes(
+        error.code,
       )
-        throw expired();
-      ref.token = response.id_token;
-      ref.refresh = response.refresh_token;
-      ref.validUntil = Date.now() + (Number(response.expires_in) - 120) * 1000;
-    })().finally(() => {
-      ref.renewal = null;
-    });
+    ) {
+      throw Object.assign(new Error('Check your connection and try again.'), {
+        offline: true,
+      });
+    }
+    throw expired();
   }
-  await ref.renewal;
   assertCurrent(ref);
-  return ref.token;
+  if (!token) throw expired();
+  return token;
 }
 
 async function read(ref, route, body, signal) {
@@ -180,7 +129,6 @@ async function read(ref, route, body, signal) {
       'Content-Type': 'application/json',
       Authorization: 'Bearer ' + token,
     },
-    false,
     signal,
   );
   assertCurrent(ref);
@@ -239,8 +187,7 @@ async function readPages(ref, route, onProgress, signal) {
 // Cache at most the most recent complete result per table in the authenticated
 // session. Recheck access and the current marker before exposing cached rows.
 async function snapshot(route, { onProgress, signal, force = false } = {}) {
-  const ref = session;
-  assertCurrent(ref);
+  const ref = currentSession();
   try {
     const prior = ref.pages[route];
     const age = Date.now() - prior?.loadedAt;
@@ -278,8 +225,16 @@ export async function openFleetMedia(row, media, save = false) {
   if (!['audio', 'photo'].includes(media) || !row[media])
     throw new Error('No attachment.');
   const ref = session;
-  const token = await accessToken(ref);
-  assertCurrent(ref);
+  let token;
+  try {
+    token = await accessToken(ref);
+  } catch (error) {
+    if (error.status === 401 && ref === session && ref) {
+      ref.pages = {};
+      bridge?.reset();
+    }
+    throw error;
+  }
   // A tap can finish after a refresh or account change. A matching bill ID
   // alone does not prove the row came from this account's current snapshot.
   if (!ref.pages['/list']?.rows.includes(row)) {
@@ -293,7 +248,9 @@ export async function openFleetMedia(row, media, save = false) {
       assertCurrent(ref);
       ref.pages = {};
       bridge?.reset();
-      const denied = new Error('Rank access changed. Check your sign-in.');
+      const denied = new Error(
+        'Admin access changed. Refresh to check access.',
+      );
       denied.status = 403;
       throw denied;
     }

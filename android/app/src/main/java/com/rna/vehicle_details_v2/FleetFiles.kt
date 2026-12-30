@@ -3,10 +3,8 @@ package com.rna.vehicle_details_v2
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
-import android.os.Build
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -32,7 +30,7 @@ class FleetPackage : ReactPackage {
 }
 
 private const val LIMIT = 5 * 1024 * 1024
-private const val ENDPOINT = "https://rank-fleet-api-909048811451.asia-south1.run.app/media"
+private const val ENDPOINT = "https://rank-fleet-api-909048811451.asia-south1.run.app/trip/media"
 
 private data class Download(val bytes: ByteArray, val epoch: Int, val promise: Promise, val code: Int)
 private class AccessChanged : Exception()
@@ -83,21 +81,6 @@ class FleetFiles(private val context: ReactApplicationContext) :
     init {
         context.addActivityEventListener(listener)
         context.addLifecycleEventListener(this)
-    }
-
-    @Suppress("DEPRECATION")
-    override fun getConstants(): MutableMap<String, Any> {
-        val appId = context.packageName
-        val pm = context.packageManager
-        val signer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
-            pm.getPackageInfo(appId, PackageManager.GET_SIGNING_CERTIFICATES)
-              .signingInfo?.apkContentsSigners?.firstOrNull()
-        else pm.getPackageInfo(appId, PackageManager.GET_SIGNATURES).signatures?.firstOrNull()
-        return mutableMapOf(
-            "rankAuthKey" to BuildConfig.RANK_AUTH_KEY,
-            "appId" to appId,
-            "signingCertificate" to (signer?.let { digest("SHA-1", it.toByteArray()).uppercase() } ?: "")
-        )
     }
 
     @ReactMethod

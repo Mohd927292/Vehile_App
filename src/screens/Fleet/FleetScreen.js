@@ -1,10 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Keyboard,
-  ScrollView,
+  BackHandler,
   StyleSheet,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -16,7 +21,7 @@ import { useTheme } from '../../hooks/useTheme';
 import { canOpenRank, sections } from './FleetLinks';
 import useRankData from './useRankData';
 import FleetTable from './FleetTable';
-import { currentRankUser, connectRank, resetRankAccess } from './session';
+import FleetDirectory from './FleetDirectory';
 import { tripBillFilters } from './ledger';
 
 function Action({ icon, label, onPress, disabled }) {
@@ -30,97 +35,6 @@ function Action({ icon, label, onPress, disabled }) {
     >
       <Icon name={icon} size={24} color="#FFFFFF" />
     </TouchableOpacity>
-  );
-}
-
-function Login({ onLogin, busy, message }) {
-  const { colors } = useTheme();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const second = useRef(null);
-  const submit = () => {
-    if (!busy && email.trim() && password) {
-      Keyboard.dismiss();
-      onLogin(email.trim(), password);
-    }
-  };
-  const field = [
-    styles.field,
-    {
-      color: colors.text,
-      borderColor: colors.border,
-      backgroundColor: colors.surface,
-    },
-  ];
-  return (
-    <ScrollView
-      contentContainerStyle={styles.login}
-      keyboardShouldPersistTaps="handled"
-    >
-      <Icon name="database-lock-outline" size={42} color={colors.primary} />
-      <Text style={[styles.loginTitle, { color: colors.text }]}>
-        Connect Rank Billing
-      </Text>
-      <Text style={[styles.info, { color: colors.textSecondary }]}>
-        Use your authorized Rank company account to view bills and costs. Your
-        TripTrack login stays separate.
-      </Text>
-      <TextInput
-        value={email}
-        onChangeText={setEmail}
-        editable={!busy}
-        style={field}
-        accessibilityLabel="Rank email"
-        placeholder="RANK EMAIL"
-        placeholderTextColor={colors.textSecondary}
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType="email-address"
-        autoComplete="email"
-        returnKeyType="next"
-        onSubmitEditing={() => second.current?.focus()}
-      />
-      <TextInput
-        ref={second}
-        value={password}
-        onChangeText={setPassword}
-        editable={!busy}
-        style={field}
-        accessibilityLabel="Rank password"
-        placeholder="RANK PASSWORD"
-        placeholderTextColor={colors.textSecondary}
-        autoCapitalize="none"
-        autoCorrect={false}
-        autoComplete="current-password"
-        secureTextEntry
-        returnKeyType="done"
-        onSubmitEditing={submit}
-      />
-      {!!message && (
-        <Text
-          accessibilityRole="alert"
-          style={[styles.info, { color: colors.text }]}
-        >
-          {message}
-        </Text>
-      )}
-      <TouchableOpacity
-        accessibilityRole="button"
-        accessibilityLabel="Connect Rank"
-        onPress={submit}
-        disabled={busy || !email.trim() || !password}
-        style={[
-          styles.button,
-          (busy || !email.trim() || !password) && styles.disabled,
-        ]}
-      >
-        {busy ? (
-          <ActivityIndicator color="#FFFFFF" />
-        ) : (
-          <Text style={styles.buttonText}>Sign in to Rank</Text>
-        )}
-      </TouchableOpacity>
-    </ScrollView>
   );
 }
 
@@ -151,7 +65,7 @@ function Tabs({ page, onChange }) {
   );
 }
 
-function RankWorkspace({ navigation, route }) {
+function RankWorkspace({ navigation, route, owner }) {
   const { colors } = useTheme();
   const edges = useSafeAreaInsets();
   const [page, setPage] = useState(() =>
@@ -159,9 +73,9 @@ function RankWorkspace({ navigation, route }) {
       ? route.params.page
       : 'repairs',
   );
-  const [email, setEmail] = useState();
-  const [connecting, setConnecting] = useState(false);
-  const [loginError, setMessage] = useState('');
+  // null shows the card list. An empty string opens the universal table.
+  const [entity, setEntity] = useState(null);
+  const directory = useRef({ query: '', y: 0 });
   const [month, setMonth] = useState(
     () => tripBillFilters(route?.params).month,
   );
@@ -169,7 +83,6 @@ function RankWorkspace({ navigation, route }) {
   const [facets, setFacets] = useState(
     () => tripBillFilters(route?.params).facets,
   );
-  const sessionChange = useRef(false);
   const color = sections[page].color;
   const needsBills = page === 'bills';
   // Android's document picker backgrounds the app. Keep only offsets while
@@ -177,66 +90,60 @@ function RankWorkspace({ navigation, route }) {
   const position = useRef({ x: 0, y: 0 });
   const { data, progress, message, label, reload, onDenied } = useRankData(
     navigation,
-    email,
+    owner,
     needsBills,
   );
-  const loading = !!email && !message && !data;
-  const authenticate = async (address, password) => {
-    if (sessionChange.current) return;
-    sessionChange.current = true;
-    setConnecting(true);
-    setMessage('');
-    try {
-      setEmail(await connectRank(address, password));
-    } catch (error) {
-      setMessage(error.message || 'Rank sign-in failed.');
-    } finally {
-      sessionChange.current = false;
-      setConnecting(false);
-    }
-  };
-  const logout = async () => {
-    if (sessionChange.current) return;
-    sessionChange.current = true;
-    setConnecting(true);
-    setEmail(null);
-    position.current = { x: 0, y: 0 };
-    setMessage('');
-    setMonth('');
-    setSearch('');
-    setFacets({});
-    try {
-      await resetRankAccess();
-    } catch {
-      setMessage('Unable to clear Rank access. Please reconnect.');
-    } finally {
-      sessionChange.current = false;
-      setConnecting(false);
-    }
-  };
-  useEffect(() => {
-    let live = true;
-    currentRankUser()
-      .then(value => {
-        if (live) setEmail(value || null);
-      })
-      .catch(() => {
-        if (live) setEmail(null);
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
-  const changePage = id => {
-    if (id === page) return;
+  const listing = !needsBills && entity === null;
+  const loading = !message && !data;
+  const rows = useMemo(() => {
+    if (!data || needsBills) return data;
+    const source = data[page];
+    if (!entity) return source;
+    const field = page === 'repairs' ? 'vehicleNo' : 'driverName';
+    // Scope before applying search/month. Clearing filters and live refreshes
+    // must never broaden an individual vehicle or driver into the full log.
+    return source.filter(item => item.row[field] === entity);
+  }, [data, page, entity, needsBills]);
+  const select = useCallback(({ entity: next, month: selectedMonth }) => {
     Keyboard.dismiss();
-    setPage(id);
     position.current = { x: 0, y: 0 };
-    setMonth('');
+    setEntity(next);
+    setMonth(selectedMonth);
     setSearch('');
     setFacets({});
+  }, []);
+  const closeTable = useCallback(() => {
+    if (needsBills || entity === null) return false;
+    select({ entity: null, month: '' });
+    return true;
+  }, [entity, needsBills, select]);
+  useEffect(() => {
+    if (listing || needsBills) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (navigation.isFocused?.() === false) return false;
+      return closeTable();
+    });
+    return () => sub.remove();
+  }, [closeTable, listing, navigation, needsBills]);
+  const changePage = id => {
+    if (id === page) {
+      closeTable();
+      return;
+    }
+    directory.current = { query: '', y: 0 };
+    select({ entity: null, month: '' });
+    setPage(id);
     if (message && (id === 'bills') === needsBills) reload();
   };
+  const subtitle = !data
+    ? ''
+    : needsBills
+    ? 'Rank Billing'
+    : listing
+    ? page === 'repairs'
+      ? 'Vehicles'
+      : 'Drivers'
+    : entity || (page === 'repairs' ? 'All vehicles' : 'All drivers');
   return (
     <View
       style={[
@@ -253,83 +160,78 @@ function RankWorkspace({ navigation, route }) {
         <Action
           icon="chevron-left"
           label="Back"
-          onPress={() => navigation.goBack()}
+          onPress={() => {
+            if (!closeTable()) navigation.goBack();
+          }}
         />
         <View style={styles.fill}>
-          <Text style={styles.title}>{sections[page].label}</Text>
-          <Text style={styles.account} numberOfLines={1}>
-            Rank · {email || 'Company'}
+          <Text style={styles.title} numberOfLines={2}>
+            {subtitle && entity ? entity : sections[page].label}
+          </Text>
+          {!!subtitle && (
+            <Text style={styles.account} numberOfLines={1}>
+              {entity ? sections[page].label : subtitle}
+            </Text>
+          )}
+        </View>
+        <Action
+          icon="refresh"
+          label="Refresh Rank"
+          onPress={reload}
+          disabled={loading}
+        />
+      </View>
+      <Tabs page={page} onChange={changePage} />
+      {message ? (
+        <View style={styles.center}>
+          <Text
+            accessibilityRole="alert"
+            style={[styles.info, { color: colors.text }]}
+          >
+            {message}
+          </Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={reload}
+            style={styles.button}
+          >
+            <Text style={styles.buttonText}>Try again</Text>
+          </TouchableOpacity>
+        </View>
+      ) : loading ? (
+        <View style={styles.center}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={[styles.info, { color: colors.textSecondary }]}>
+            Reading Rank {needsBills ? 'bills' : 'entries'}
+            {progress ? ' · ' + progress : ''}…
           </Text>
         </View>
-        {!!email && (
-          <>
-            <Action
-              icon="refresh"
-              label="Refresh Rank"
-              onPress={reload}
-              disabled={loading}
-            />
-            <Action icon="logout" label="Disconnect Rank" onPress={logout} />
-          </>
-        )}
-      </View>
-      {email === undefined ? (
-        <ActivityIndicator style={styles.fill} color={colors.primary} />
-      ) : !email ? (
-        <Login onLogin={authenticate} busy={connecting} message={loginError} />
+      ) : listing ? (
+        <FleetDirectory
+          key={page}
+          section={page}
+          rows={rows}
+          onOpen={select}
+          position={directory.current}
+          onRefresh={reload}
+          loading={label === 'Refreshing…'}
+        />
       ) : (
-        <>
-          <Tabs page={page} onChange={changePage} />
-          {message ? (
-            <View style={styles.center}>
-              <Text
-                accessibilityRole="alert"
-                style={[styles.info, { color: colors.text }]}
-              >
-                {message}
-              </Text>
-              <TouchableOpacity
-                accessibilityRole="button"
-                onPress={reload}
-                style={styles.button}
-              >
-                <Text style={styles.buttonText}>Try again</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                accessibilityRole="button"
-                onPress={logout}
-                style={styles.action}
-              >
-                <Text style={{ color: colors.text }}>
-                  Use another Rank account
-                </Text>
-              </TouchableOpacity>
-            </View>
-          ) : loading ? (
-            <View style={styles.center}>
-              <ActivityIndicator color={colors.primary} />
-              <Text style={[styles.info, { color: colors.textSecondary }]}>
-                Reading Rank {needsBills ? 'bills' : 'entries'}
-                {progress ? ' · ' + progress : ''}…
-              </Text>
-            </View>
-          ) : (
-            <FleetTable
-              key={page}
-              position={position.current}
-              onDenied={onDenied}
-              page={page}
-              rows={needsBills ? data : data[page]}
-              syncLabel={label}
-              month={month}
-              onMonth={setMonth}
-              search={search}
-              setSearch={setSearch}
-              facets={facets}
-              setFacets={setFacets}
-            />
-          )}
-        </>
+        <FleetTable
+          key={page}
+          position={position.current}
+          onDenied={onDenied}
+          page={page}
+          rows={rows}
+          scoped={!!entity}
+          syncLabel={label}
+          month={month}
+          onMonth={setMonth}
+          search={search}
+          setSearch={setSearch}
+          facets={facets}
+          setFacets={setFacets}
+        />
       )}
     </View>
   );
@@ -338,7 +240,11 @@ function RankWorkspace({ navigation, route }) {
 export default function FleetScreen(props) {
   const workspace = useWorkspace();
   return canOpenRank(workspace) ? (
-    <RankWorkspace key={workspace.user.uid} {...props} />
+    <RankWorkspace
+      key={workspace.user.uid}
+      {...props}
+      owner={workspace.user.uid}
+    />
   ) : null;
 }
 
@@ -360,24 +266,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   disabled: { opacity: 0.55 },
-  login: {
-    maxWidth: 470,
-    alignSelf: 'center',
-    width: '100%',
-    padding: 24,
-    gap: 16,
-    flexGrow: 1,
-    justifyContent: 'center',
-  },
-  loginTitle: { fontSize: 24, fontWeight: '800' },
   info: { fontSize: 14, lineHeight: 21 },
-  field: {
-    minHeight: 50,
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    fontSize: 15,
-  },
   button: {
     minHeight: 48,
     borderRadius: 12,

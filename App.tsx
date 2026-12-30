@@ -25,6 +25,7 @@ import {
   doc,
   getDoc,
   getFirestore,
+  onSnapshot,
   setDoc,
   serverTimestamp,
 } from '@react-native-firebase/firestore';
@@ -197,6 +198,47 @@ function AppSession() {
       unsubscribe();
     };
   }, [checkAccess]);
+
+  // The role is maintained by the project owner. Drop previews and remove
+  // admin-only navigation as soon as a live demotion or suspension arrives.
+  const actor = user?.uid;
+  const currentRole = member?.role;
+  useEffect(() => {
+    if (!actor || access !== 'allowed' || member?.id !== actor) return;
+    let live = true;
+    const revoke = (reason: 'denied' | 'error') => {
+      resetRankAccess();
+      activateWorkspace(null);
+      setWorkspace(null);
+      setMember(null);
+      setAccess(reason);
+    };
+    const unsubscribe = onSnapshot(
+      doc(getFirestore(), 'staff', actor),
+      snapshot => {
+        if (!live || getAuth().currentUser?.uid !== actor) return;
+        const profile = snapshot.data();
+        if (profile?.active !== true) {
+          revoke('denied');
+          return;
+        }
+        const role = profile.role === 'admin' ? 'admin' : 'user';
+        if (role === currentRole) return;
+        resetRankAccess();
+        const updated = { ...profile, id: actor, role } as Member;
+        activateWorkspace(actor);
+        setMember(updated);
+        setWorkspace(updated);
+      },
+      () => {
+        if (live && getAuth().currentUser?.uid === actor) revoke('error');
+      },
+    );
+    return () => {
+      live = false;
+      unsubscribe();
+    };
+  }, [access, actor, currentRole, member?.id]);
 
   const switchWorkspace = useCallback(
     (target: Workspace) => {

@@ -12,23 +12,12 @@ import FleetScreen from '../src/screens/Fleet/FleetScreen';
 import FleetLinks from '../src/screens/Fleet/FleetLinks';
 import { useWorkspace } from '../src/context/WorkspaceContext';
 import {
-  connectRank,
-  currentRankUser,
-  resetRankAccess,
-} from '../src/screens/Fleet/session';
-import {
-  rankLogin,
-  rankLogout,
-  rankSession,
   loadRankBills,
   loadFleet,
   openFleetMedia,
 } from '../src/services/fleet';
 
 jest.mock('../src/services/fleet', () => ({
-  rankSession: jest.fn(),
-  rankLogin: jest.fn(),
-  rankLogout: jest.fn(),
   loadRankBills: jest.fn(),
   loadFleet: jest.fn(),
   openFleetMedia: jest.fn(),
@@ -103,7 +92,6 @@ const originalAppState = AppState.currentState;
 beforeEach(() => {
   AppState.currentState = 'active';
   useWorkspace.mockReturnValue(admin);
-  rankSession.mockResolvedValue('example@example.test');
   loadFleet.mockResolvedValue(dataset);
   loadRankBills.mockResolvedValue({
     version: 'bills',
@@ -147,7 +135,6 @@ test('only an active admin in their own workspace sees Rank links and can read',
     expect(tree.toJSON()).toBeNull();
     await act(async () => tree.unmount());
   }
-  expect(rankSession).not.toHaveBeenCalled();
   expect(loadFleet).not.toHaveBeenCalled();
   useWorkspace.mockReturnValue(admin);
   await act(async () => {
@@ -159,18 +146,13 @@ test('only an active admin in their own workspace sees Rank links and can read',
   expect(find('Rank Overview')).toBeUndefined();
 });
 
-test('separate sign-in sends the exact password and tables link to receipt, audio and save', async () => {
-  rankSession.mockResolvedValueOnce(null);
-  rankLogin.mockResolvedValue('name@example.test');
+test('admin opens repair and driver cards directly without extra sign-in', async () => {
   await render('repairs');
-  expect(loadFleet).not.toHaveBeenCalled();
-  const inputs = tree.root.findAllByType(TextInput);
-  await act(async () => {
-    inputs[0].props.onChangeText('name@example.test');
-    inputs[1].props.onChangeText('MiXeD');
-  });
-  await click('Connect Rank');
-  expect(rankLogin).toHaveBeenCalledWith('name@example.test', 'MiXeD');
+  expect(loadFleet).toHaveBeenCalledTimes(1);
+  expect(find('Connect Rank')).toBeUndefined();
+  expect(view()).not.toContain('TEST RECEIPT');
+  expect(find('Open vehicle KA 12')).toBeTruthy();
+  await click('Open vehicle KA 12');
   expect(view()).toContain('TEST RECEIPT');
   expect(view()).toContain('₹85.00');
   expect(view()).not.toContain('DEDUCTION');
@@ -181,19 +163,21 @@ test('separate sign-in sends the exact password and tables link to receipt, audi
   await click('Save Receipt B123');
   expect(openFleetMedia).toHaveBeenCalledWith(row, 'photo', true);
   await click('Driver payments');
+  await click('Open driver RAM');
   expect(view()).toContain('₹3.30');
   expect(view()).not.toContain('−₹3.30');
   expect(view()).toContain('DEDUCTION');
   expect(view()).toContain('2026-11-30');
   expect(view()).toContain('2026-12-29');
   expect(loadRankBills).not.toHaveBeenCalled();
-  await click('Disconnect Rank');
-  expect(rankLogout).toHaveBeenCalled();
+  await click('Back');
+  expect(find('Open driver RAM')).toBeTruthy();
   expect(view()).not.toContain('TEST RECEIPT');
 });
 
 test('reads bills only on demand with no combined results or derived figures', async () => {
   await render();
+  await click('All vehicles — complete table');
   expect(view()).toContain('₹85.00');
   expect(view()).not.toContain('₹81.70');
   expect(find('Overview')).toBeUndefined();
@@ -206,6 +190,7 @@ test('reads bills only on demand with no combined results or derived figures', a
   expect(view()).not.toContain('₹140.30');
   expect(view()).not.toContain('₹81.70');
   await click('Driver payments');
+  await click('Open driver RAM');
   expect(view()).not.toContain('₹222.00');
   expect(view()).toContain('₹3.30');
 });
@@ -259,6 +244,7 @@ test('foreground refresh retains filter, hides stale rows and reports a failed f
       return { remove: jest.fn() };
     });
   await render('repairs');
+  await click('Open vehicle KA 12');
   await act(async () =>
     tree.root.findByType(TextInput).props.onChangeText('unmatched'),
   );
@@ -290,6 +276,7 @@ test('file picker return restores scroll only after rechecking access in the sam
       .find(el => el.props.directionalLockEnabled);
   const vertical = () => tree.root.findByType(FlatList);
   await render('repairs');
+  await click('Open vehicle KA 12');
   const scroll = { nativeEvent: { contentOffset: { x: 235, y: 321 } } };
   act(() => {
     horizontal().props.onScroll(scroll);
@@ -317,14 +304,17 @@ test('file picker return restores scroll only after rechecking access in the sam
   await act(async () => changed('active'));
   expect(vertical().props.contentOffset.y).toBe(0);
   await click('Driver payments');
+  await click('Open driver RAM');
   expect(horizontal().props.contentOffset.x).toBe(0);
   expect(vertical().props.contentOffset.y).toBe(0);
   await click('Vehicle repairs');
+  await click('Open vehicle KA 12');
   expect(horizontal().props.contentOffset.x).toBe(0);
 });
 
 test('a denied attachment clears rows and rejects a late refresh', async () => {
   await render('repairs');
+  await click('Open vehicle KA 12');
   let finish;
   loadFleet.mockImplementationOnce(
     () =>
@@ -345,26 +335,6 @@ test('a denied attachment clears rows and rejects a late refresh', async () => {
   expect(view()).not.toContain('TEST RECEIPT');
 });
 
-test('reset beats any older sign-in still in flight', async () => {
-  let finish;
-  rankLogin.mockImplementationOnce(
-    () =>
-      new Promise(resolve => {
-        finish = resolve;
-      }),
-  );
-  const login = connectRank('x', 'y');
-  await Promise.resolve();
-  const reset = resetRankAccess();
-  const session = currentRankUser();
-  expect(rankLogout).not.toHaveBeenCalled();
-  finish('x');
-  await Promise.all([login, reset, session]);
-  expect(rankLogout.mock.invocationCallOrder[0]).toBeLessThan(
-    rankSession.mock.invocationCallOrder[0],
-  );
-});
-
 test('only visible tables poll, honor remote deletes and retain filters', async () => {
   jest.useFakeTimers();
   const listeners = {};
@@ -382,6 +352,7 @@ test('only visible tables poll, honor remote deletes and retain filters', async 
   );
   expect(loadFleet).not.toHaveBeenCalled();
   await act(async () => listeners.focus());
+  await click('Open vehicle KA 12');
   expect(view()).toContain('TEST RECEIPT');
   await act(async () =>
     tree.root.findByType(TextInput).props.onChangeText('receipt'),
@@ -401,7 +372,7 @@ test('only visible tables poll, honor remote deletes and retain filters', async 
   expect(loadFleet).toHaveBeenLastCalledWith(
     expect.objectContaining({ force: true }),
   );
-  await click('Disconnect Rank');
+  await act(async () => listeners.blur());
   await advance();
   expect(loadFleet).toHaveBeenCalledTimes(5);
   expect(view()).not.toContain('TEST RECEIPT');
@@ -434,6 +405,7 @@ test('vehicle and entry month filters select exact repairs independent of dispat
     ],
   });
   await render('repairs');
+  await click('All vehicles — complete table');
   expect(view()).toContain('3 ENTRIES');
   await click('Vehicle number · All vehicles');
   await click('Select KA 12');
@@ -468,7 +440,7 @@ test('bill dates and amounts are available even with no connected expenses', asy
   expect(view()).not.toContain('₹81.70');
 });
 
-test('late results cannot restore a previous account after manual disconnect', async () => {
+test('late results cannot restore rows after admin demotion', async () => {
   let done;
   loadFleet.mockImplementationOnce(
     () =>
@@ -477,8 +449,72 @@ test('late results cannot restore a previous account after manual disconnect', a
       }),
   );
   await render('repairs');
-  await click('Disconnect Rank');
+  useWorkspace.mockReturnValue({ ...admin, isAdmin: false });
+  await act(async () => tree.update(<FleetScreen />));
   await act(async () => done(dataset));
   expect(view()).not.toContain('TEST RECEIPT');
-  expect(find('Connect Rank')).toBeTruthy();
+  expect(tree.toJSON()).toBeNull();
+});
+
+test.each([
+  ['repairs', 'vehicleNo', 'KA 12', 'KA 123', 'vehicle', 'repair'],
+  ['drivers', 'driverName', 'RAM', 'RAMAN', 'driver', 'payment'],
+])(
+  '%s: select month or all history and never widen the card when clearing filters',
+  async (page, field, name, other, kind, type) => {
+    const record = { ...row, kind: type };
+    loadFleet.mockResolvedValueOnce({
+      ...dataset,
+      rows: [
+        record,
+        { ...record, billId: 'b2', [field]: other, amountPaise: 12 },
+        {
+          ...record,
+          billId: 'b3',
+          entryDate: '2026-11-30',
+          amountPaise: 32000,
+        },
+        {
+          ...record,
+          billId: 'b4',
+          [field]: name.toLowerCase(),
+          amountPaise: 32,
+        },
+        { ...record, billId: 'b5', [field]: '', amountPaise: 92 },
+      ],
+    });
+    await render(page);
+    expect(find('Open ' + kind + ' ' + name)).toBeTruthy();
+    expect(find('Open ' + kind + ' ' + other)).toBeTruthy();
+    await click('Browse months for ' + name);
+    await click('Select Nov 2026');
+    expect(view()).toContain('₹320.00');
+    expect(view()).not.toContain('₹85.00');
+    await click('Clear all filters');
+    expect(view()).toContain('₹85.00');
+    expect(view()).not.toContain('₹0.12');
+    expect(view()).not.toContain('₹0.32');
+    expect(view()).not.toContain('₹0.92');
+    await click('Back');
+    await click('Open ' + kind + ' ' + name);
+    expect(view()).toContain('2 ENTRIES');
+    await click('Back');
+    await click('All ' + kind + 's — complete table');
+    expect(view()).toContain('5 ENTRIES');
+    expect(view()).toContain('₹0.92');
+  },
+);
+test('an open card never widens when its last row disappears', async () => {
+  await render();
+  await click('Open vehicle KA 12');
+  loadFleet.mockResolvedValueOnce({
+    ...dataset,
+    rows: [{ ...row, vehicleNo: 'KA 123', amountPaise: 99 }],
+  });
+  await click('Refresh Rank');
+  expect(view()).not.toContain('₹0.99');
+  expect(view()).not.toContain('₹85.00');
+  await click('Back');
+  expect(find('Open vehicle KA 123')).toBeTruthy();
+  expect(find('Open vehicle KA 12')).toBeUndefined();
 });
