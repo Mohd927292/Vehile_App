@@ -1,35 +1,32 @@
-import React, { useMemo, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-  useColorScheme,
-} from 'react-native';
+import { uppercaseBusinessRecord } from '../../utils/uppercase';
+import Text from '../../components/AppText';
+import Alert from '../../components/AppAlert';
+import { TextInput, Button, Appbar } from '../../components/AppPaper';
+import { referenceCache } from '../../services/referenceCache';
+import { workspaceCollection, assertWritableWorkspace } from '../../services/workspace';
+import React, { useMemo, useRef, useState } from 'react';
+import { View, StyleSheet, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
 
-import {
-  TextInput,
-  Button,
-  Appbar,
-  Provider as PaperProvider,
-} from 'react-native-paper';
+import { Provider as PaperProvider } from 'react-native-paper';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { db } from '../../config/firebase';
-import { collection, doc, updateDoc, serverTimestamp } from '@react-native-firebase/firestore';
+import { doc, updateDoc, serverTimestamp, getDocs, query, where, limit } from '@react-native-firebase/firestore';
 import { useTheme } from '../../hooks/useTheme';
+import { usePaperTheme } from '../../hooks/usePaperTheme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { normalizeCustomerName, validateCustomerInput } from '../../utils/customerValidation';
+import { partyKey } from '../../utils/tripData';
 
 const EditCustomer = () => {
   const navigation = useNavigation();
   const route = useRoute();
+  const paperTheme = usePaperTheme();
+  const insets = useSafeAreaInsets();
+  const savingRef = useRef(false);
   const customer = route.params?.customer;
-  const colorScheme = useColorScheme();
   const {colors} = useTheme();
   
 
-  const initialCustomerData = useMemo(() => ({
+  const initialCustomerData = useMemo(() => uppercaseBusinessRecord({
     msName: customer?.msName || '',
     msnamelower: customer?.msnamelower || (customer?.msName ? customer.msName.toLowerCase() : ''),
     address1: customer?.address1 || '',
@@ -45,84 +42,90 @@ const EditCustomer = () => {
   const handleInputChange = (field, value) => {
     setCustomerData(prev => ({
       ...prev,
-      [field]: value,
+      [field]: value.toUpperCase(),
     }));
   };
 
-  const validateGSTIN = (gstin) => {
-    const gstinRegex = /^[0-9]/;
-    return gstinRegex.test(gstin);
-  };
-
-  const validatePhone = (phone) => {
-    const phoneRegex = /^[6-9]\d{9}$/;
-    return phoneRegex.test(phone);
-  };
-
-  const validateEmail = (email) => {
-    if (!email) return true;
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    return emailRegex.test(email);
-  };
-
   const handleUpdateCustomer = async () => {
-    if (isSaving) return;
+    if (savingRef.current) return;
 
     if (!customer?.id) {
       Alert.alert('Error', 'Customer not found. Please go back and try again.');
       return;
     }
 
-    if (!customerData.msName?.trim()) {
-      Alert.alert('Error', 'Customer name is required');
+    const validationError = validateCustomerInput(customerData);
+    if (validationError) {
+      Alert.alert('Check customer', validationError);
       return;
     }
 
 
     try {
+      savingRef.current = true;
       setIsSaving(true);
+      const workspaceId = assertWritableWorkspace();
+      const name = normalizeCustomerName(customerData.msName).toUpperCase();
+      const customersRef = workspaceCollection('customers', workspaceId);
+      const existing = await getDocs(query(customersRef, where('msnamelower', '==', name.toLowerCase()), limit(2)));
+      if (existing.docs.some(snapshot => snapshot.id !== customer.id)) {
+        Alert.alert('Customer already exists', 'Choose the existing customer or use a different name.');
+        return;
+      }
 
-      const customerDataToSave = {
-        msName: customerData.msName.trim(),
-        msnamelower: customerData.msName.trim().toLowerCase(),
+      if (partyKey(name) !== partyKey(customer.msName)) {
+        const oldKey = partyKey(customer.msName);
+        const [trips, summaries, legacySummaries] = await Promise.all([
+          getDocs(query(workspaceCollection('tripEntries', workspaceId), where('partyKeys', 'array-contains', oldKey), limit(1))),
+          getDocs(query(workspaceCollection('parties', workspaceId), where('partyKey', '==', oldKey), limit(2))),
+          getDocs(query(workspaceCollection('parties', workspaceId), where('to', '==', customer.msName), limit(2))),
+        ]);
+        if (!trips.empty || [...summaries.docs, ...legacySummaries.docs].some(snapshot => Number(snapshot.data().loadCount) > 0)) {
+          Alert.alert(
+            'Name has trip history',
+            'This name is used by existing trips. Keep the name and update the contact details here; renaming historical routes needs a dedicated data migration.',
+          );
+          return;
+        }
+      }
+
+      const customerDataToSave = uppercaseBusinessRecord({
+        msName: name,
+        msnamelower: name.toLowerCase(),
         address1: customerData.address1.trim(),
         address2: customerData.address2?.trim() || '',
-        gstin: customerData.gstin.trim(),
+        gstin: customerData.gstin.trim().toUpperCase(),
         phoneNo: customerData.phoneNo.trim(),
         email: customerData.email?.trim() || '',
         updatedAt: serverTimestamp(),
-      };
+      });
 
-      const customersRef = collection(db, 'customers');
       const customerDoc = doc(customersRef, customer.id);
       await updateDoc(customerDoc, customerDataToSave);
+      referenceCache.invalidate();
 
-      Alert.alert('Success', 'Customer updated successfully!', [
-        {
-          text: 'OK',
-          onPress: () => navigation.goBack(),
-        },
-      ]);
+      if (navigation.isFocused()) navigation.goBack();
     } catch (error) {
       console.error('Error updating customer:', error);
-      Alert.alert(
+      if (navigation.isFocused()) Alert.alert(
         'Error',
         error.message || 'Failed to update customer. Please try again.'
       );
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
   };
 
   return (
-    <PaperProvider>
+    <PaperProvider theme={paperTheme}>
       <KeyboardAvoidingView
         style={[styles.container, { backgroundColor: colors.background }]}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
       >
         <Appbar.Header style={[styles.appbar, { backgroundColor: colors.background  }]} elevated>
-          <Appbar.BackAction onPress={() => navigation.goBack()} />
+          <Appbar.BackAction disabled={isSaving} onPress={() => navigation.goBack()} />
           <Appbar.Content title="Edit Customer" titleStyle={[styles.appbarTitle, { color: colors.text }]} />
         </Appbar.Header>
 
@@ -131,11 +134,13 @@ const EditCustomer = () => {
           contentContainerStyle={styles.formContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
         >
           <View style={[styles.formCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             
          
             <TextInput
+              editable={!isSaving}
               label="M/s Name *"
               value={customerData.msName}
               onChangeText={(value) => handleInputChange('msName', value)}
@@ -149,9 +154,13 @@ const EditCustomer = () => {
               textColor={colors.text}
               placeholderTextColor={colors.textSecondary}
             />
+            <Text style={[styles.nameHelp, { color: colors.textSecondary }]}>
+              Names linked to trip history cannot be changed from this form.
+            </Text>
 
             <TextInput
-              label="Address 1 *"
+              editable={!isSaving}
+              label="Address 1"
               value={customerData.address1}
               onChangeText={(value) => handleInputChange('address1', value)}
               placeholder="Enter address line 1"
@@ -167,6 +176,7 @@ const EditCustomer = () => {
             />
 
             <TextInput
+              editable={!isSaving}
               label="Address 2"
               value={customerData.address2}
               onChangeText={(value) => handleInputChange('address2', value)}
@@ -183,7 +193,8 @@ const EditCustomer = () => {
             />
 
             <TextInput
-              label="GSTIN *"
+              editable={!isSaving}
+              label="GSTIN"
               value={customerData.gstin}
               onChangeText={(value) => handleInputChange('gstin', value)}
               placeholder="Enter GSTIN"
@@ -198,7 +209,8 @@ const EditCustomer = () => {
             />
 
             <TextInput
-              label="Phone No *"
+              editable={!isSaving}
+              label="Phone No"
               value={customerData.phoneNo}
               onChangeText={(value) => handleInputChange('phoneNo', value)}
               placeholder="10-digit number"
@@ -213,6 +225,7 @@ const EditCustomer = () => {
             />
 
             <TextInput
+              editable={!isSaving}
               label="Email (Optional)"
               value={customerData.email}
               onChangeText={(value) => handleInputChange('email', value)}
@@ -235,7 +248,7 @@ const EditCustomer = () => {
           onPress={handleUpdateCustomer}
           disabled={isSaving}
           loading={isSaving}
-          style={styles.saveButton}
+          style={[styles.saveButton, { marginBottom: insets.bottom + 12 }]}
           contentStyle={styles.saveButtonContent}
           buttonColor={colors.primary}
         >
@@ -278,6 +291,11 @@ const styles = StyleSheet.create({
   },
   input: {
     marginBottom: 12,
+  },
+  nameHelp: {
+    fontSize: 12,
+    marginTop: -4,
+    marginBottom: 14,
   },
   multilineInput: {
     minHeight: 54,
