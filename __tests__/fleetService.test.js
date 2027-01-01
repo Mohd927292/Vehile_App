@@ -2,6 +2,10 @@ const mockReset = jest.fn();
 const mockOpen = jest.fn();
 const mockReadExtra = jest.fn();
 const mockOpenLocal = jest.fn();
+const mockPlayLocal = jest.fn();
+const mockPlayRank = jest.fn();
+const mockThumbLocal = jest.fn();
+const mockThumbRank = jest.fn();
 jest.mock('../src/services/tripExtras', () => ({
   readExtraMedia: (...args) => mockReadExtra(...args),
 }));
@@ -13,6 +17,10 @@ jest.mock('react-native', () => ({
       reset: mockReset,
       open: mockOpen,
       openLocal: mockOpenLocal,
+      playLocal: mockPlayLocal,
+      playRank: mockPlayRank,
+      thumbnailLocal: mockThumbLocal,
+      thumbnailRank: mockThumbRank,
     },
   },
 }));
@@ -30,6 +38,67 @@ const {
   openFleetMedia,
 } = require('../src/services/fleet');
 const beforeFetch = global.fetch;
+test('separate photo and voice cells use authorized inline paths for each source', async () => {
+  const row = { billId: 'rank', kind: 'repair', photo: true, audio: true };
+  const local = { ...row, billId: 'trip:A', entryId: 'A', owner: 'owner' };
+  global.fetch.mockResolvedValueOnce(reply({ rows: [row], nextCursor: null }));
+  await loadFleet();
+  const preview = { current: () => true, thumbnail: true };
+  const player = { current: () => true, id: 'voice-1' };
+  const state = { playing: true, duration: 2450, position: 0 };
+  mockThumbRank.mockResolvedValueOnce('thumb1');
+  mockThumbLocal.mockResolvedValueOnce('thumb2');
+  mockPlayRank.mockResolvedValueOnce(state);
+  mockPlayLocal.mockResolvedValueOnce(state);
+  await expect(openFleetMedia(row, 'photo', false, preview)).resolves.toBe(
+    'thumb1',
+  );
+  expect(mockThumbRank).toHaveBeenCalledWith('trip-token', 'rank', 'repair');
+  await expect(openFleetMedia(row, 'audio', false, player)).resolves.toEqual(
+    state,
+  );
+  expect(mockPlayRank).toHaveBeenCalledWith(
+    'voice-1',
+    'trip-token',
+    'rank',
+    'repair',
+  );
+  mockReadExtra
+    .mockResolvedValueOnce({ data: 'abcd', mime: 'image/jpeg' })
+    .mockResolvedValueOnce({ data: 'efgh', mime: 'audio/mp4' });
+  await expect(openFleetMedia(local, 'photo', false, preview)).resolves.toBe(
+    'thumb2',
+  );
+  expect(mockThumbLocal).toHaveBeenCalledWith('abcd', 'image/jpeg');
+  await expect(openFleetMedia(local, 'audio', false, player)).resolves.toEqual(
+    state,
+  );
+  expect(mockPlayLocal).toHaveBeenCalledWith('voice-1', 'efgh', 'audio/mp4');
+  expect(mockOpen).not.toHaveBeenCalled();
+  expect(mockOpenLocal).not.toHaveBeenCalled();
+});
+
+test('a superseded local transfer cannot start a recording or return the wrong photo', async () => {
+  global.fetch.mockResolvedValueOnce(reply({ rows: [], nextCursor: null }));
+  await loadFleet();
+  const row = { entryId: 'A', owner: 'owner', photo: true, audio: true };
+  for (const media of ['photo', 'audio']) {
+    let active = true;
+    mockReadExtra.mockImplementationOnce(async () => {
+      active = false;
+      return { data: 'late' };
+    });
+    await expect(
+      openFleetMedia(row, media, false, {
+        id: 'late',
+        thumbnail: media === 'photo',
+        current: () => active,
+      }),
+    ).resolves.toBe(false);
+  }
+  expect(mockThumbLocal).not.toHaveBeenCalled();
+  expect(mockPlayLocal).not.toHaveBeenCalled();
+});
 function reply(data, status = 200) {
   return { ok: status === 200, status, json: async () => data };
 }

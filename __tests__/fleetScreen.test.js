@@ -71,12 +71,14 @@ const dataset = {
 let tree;
 const render = async (page = 'repairs', params = {}, navigation = {}) =>
   act(async () => {
-    tree = renderer.create(
+    const screen = (
       <FleetScreen
         route={{ params: { page, ...params } }}
         navigation={{ goBack: jest.fn(), ...navigation }}
-      />,
+      />
     );
+    if (tree) tree.update(screen);
+    else tree = renderer.create(screen);
   });
 const find = label =>
   tree.root
@@ -91,6 +93,12 @@ const view = () =>
     .findAllByType(Text)
     .map(el => [el.props.children].flat().join(''))
     .join(' ');
+const total = () => {
+  const node = tree.root
+    .findAllByType(Text)
+    .find(el => el.props.testID === 'fleet-total');
+  return node && [node.props.children].flat().join('');
+};
 
 const originalAppState = AppState.currentState;
 beforeEach(() => {
@@ -158,46 +166,92 @@ test('admin opens repair and driver cards directly without extra sign-in', async
   await render('repairs');
   expect(loadFleet).toHaveBeenCalledTimes(1);
   expect(find('Connect Rank')).toBeUndefined();
+  expect(total()).toBeUndefined();
+  expect(tree.root.findAllByProps({ accessibilityRole: 'tab' })).toHaveLength(
+    0,
+  );
   expect(view()).not.toContain('TEST RECEIPT');
   expect(find('Open vehicle KA 12')).toBeTruthy();
   await click('Open vehicle KA 12');
   expect(view()).toContain('TEST RECEIPT');
   expect(view()).toContain('₹85.00');
+  expect(total()).toBe('₹85.00');
+  expect(view()).toContain('PHOTO');
+  expect(view()).toContain('VOICE');
+  expect(view()).not.toContain('ATTACHMENTS');
+  expect(find('Show photo and voice columns')).toBeTruthy();
+  await click('Show photo and voice columns');
+  expect(find('Show entry details')).toBeTruthy();
+  await click('Show entry details');
+  expect(find('Driver payments')).toBeUndefined();
+  expect(find('Bills')).toBeUndefined();
   expect(view()).not.toContain('DEDUCTION');
   await click('View receipt B123');
   expect(openFleetMedia).toHaveBeenCalledWith(row, 'photo', false);
   await click('Play recording B123');
-  expect(openFleetMedia).toHaveBeenCalledWith(row, 'audio', false);
+  expect(openFleetMedia).toHaveBeenCalledWith(
+    row,
+    'audio',
+    false,
+    expect.any(Object),
+  );
   await click('Save Receipt B123');
   expect(openFleetMedia).toHaveBeenCalledWith(row, 'photo', true);
-  await click('Driver payments');
+  await render('drivers');
   await click('Open driver RAM');
   expect(view()).toContain('₹3.30');
-  expect(view()).not.toContain('−₹3.30');
+  expect(view()).toContain('NET PAID');
+  expect(total()).toBe('−₹3.30');
   expect(view()).toContain('DEDUCTION');
   expect(view()).toContain('2026-11-30');
   expect(view()).toContain('2026-12-29');
   expect(loadRankBills).not.toHaveBeenCalled();
   await click('Back');
   expect(find('Open driver RAM')).toBeTruthy();
+  expect(total()).toBeUndefined();
   expect(view()).not.toContain('TEST RECEIPT');
 });
 
-test('reads bills only on demand with no combined results or derived figures', async () => {
+test('driver total subtracts deductions and tracks the filtered rows', async () => {
+  loadFleet.mockResolvedValueOnce({
+    ...dataset,
+    rows: [
+      ...dataset.rows,
+      { ...row, kind: 'advance', amountPaise: 501, note: 'FUEL' },
+      { ...row, kind: 'payment', amountPaise: 1109, note: 'WAGES' },
+    ],
+  });
+  await render('drivers');
+  await click('All drivers — complete table');
+  expect(total()).toBe('₹12.80');
+  await act(async () =>
+    tree.root.findByType(TextInput).props.onChangeText('fuel'),
+  );
+  expect(total()).toBe('₹5.01');
+  expect(view()).toContain('1 ENTRY');
+  await click('Clear all filters');
+  expect(total()).toBe('₹12.80');
+  await click('Entry month · All months');
+  await click('Select Nov 2026');
+  expect(total()).toBe('−₹3.30');
+});
+
+test('reads bills only on demand and keeps each table total independent', async () => {
   await render();
   await click('All vehicles — complete table');
   expect(view()).toContain('₹85.00');
   expect(view()).not.toContain('₹81.70');
   expect(find('Overview')).toBeUndefined();
   expect(loadRankBills).not.toHaveBeenCalled();
-  await click('Bills');
+  await render('bills');
   expect(loadRankBills).toHaveBeenCalledTimes(1);
+  expect(total()).toBe('₹222.00');
   expect(view()).toContain('₹222.00');
   expect(view()).not.toContain('TEST RECEIPT');
   expect(view()).toContain('₹200.00');
   expect(view()).not.toContain('₹140.30');
   expect(view()).not.toContain('₹81.70');
-  await click('Driver payments');
+  await render('drivers');
   await click('Open driver RAM');
   expect(view()).not.toContain('₹222.00');
   expect(view()).toContain('₹3.30');
@@ -224,23 +278,28 @@ test('trip shortcuts filter by literal destination and dispatch month, then Rank
   });
   await render('bills', { destination: 'WEST', month: '2026-12' });
   expect(view()).toContain('2 BILLS');
-  expect(view()).not.toContain('₹22.00');
+  expect(total()).toBe('₹22.00');
   expect(find('Driver name · All drivers')).toBeUndefined();
   await click('Party · All parties');
   await click('Select Party · P2');
   expect(view()).toContain('1 BILL');
-  expect(view()).not.toContain('₹22.00');
+  expect(total()).toBe('₹11.00');
   await click('Clear all filters');
   expect(view()).toContain('5 BILLS');
-  expect(view()).not.toContain('₹55.00');
+  expect(total()).toBe('₹55.00');
 });
 
 test('an absent exact vehicle never falls back to all Rank bills', async () => {
   await render('bills', { vehicleNo: 'KA 1' });
   expect(view()).toContain('NO MATCHES');
+  expect(total()).toBe('₹0.00');
   expect(view()).not.toContain('₹222.00');
   await click('Clear all filters');
   expect(view()).toContain('₹222.00');
+  await render('bills', { vehicleNo: 'KA 12', month: '2026-11' });
+  expect(total()).toBe('₹0.00');
+  await render('bills', { vehicleNo: 'KA 12', month: '2026-12' });
+  expect(total()).toBe('₹222.00');
 });
 
 test('foreground refresh retains filter, hides stale rows and reports a failed fetch', async () => {
@@ -257,6 +316,7 @@ test('foreground refresh retains filter, hides stale rows and reports a failed f
     tree.root.findByType(TextInput).props.onChangeText('unmatched'),
   );
   expect(view()).not.toContain('TEST RECEIPT');
+  expect(total()).toBe('₹0.00');
   await act(async () => {
     changed('background');
     changed('active');
@@ -267,6 +327,7 @@ test('foreground refresh retains filter, hides stale rows and reports a failed f
   loadFleet.mockRejectedValueOnce(new Error('Rank access removed'));
   await click('Refresh Rank');
   expect(view()).toContain('RANK ACCESS REMOVED');
+  expect(total()).toBeUndefined();
   expect(view()).not.toContain('TEST RECEIPT');
 });
 
@@ -311,11 +372,11 @@ test('file picker return restores scroll only after rechecking access in the sam
   await act(async () => changed('background'));
   await act(async () => changed('active'));
   expect(vertical().props.contentOffset.y).toBe(0);
-  await click('Driver payments');
+  await render('drivers');
   await click('Open driver RAM');
   expect(horizontal().props.contentOffset.x).toBe(0);
   expect(vertical().props.contentOffset.y).toBe(0);
-  await click('Vehicle repairs');
+  await render('repairs');
   await click('Open vehicle KA 12');
   expect(horizontal().props.contentOffset.x).toBe(0);
 });
@@ -344,7 +405,9 @@ test('a denied attachment clears rows and rejects a late refresh', async () => {
 });
 
 test('only visible tables poll, honor remote deletes and retain filters', async () => {
-  jest.useFakeTimers();
+  // Leave React's native status bar and async act callbacks on the same
+  // immediate queue across mount, polling and teardown.
+  jest.useFakeTimers({ doNotFake: ['setImmediate', 'clearImmediate'] });
   const listeners = {};
   const advance = () => act(async () => jest.advanceTimersByTime(45000));
   await render(
@@ -396,7 +459,7 @@ test('a delayed response after switching tables cannot replace a bills page', as
   );
   await render('repairs');
   const { signal } = loadFleet.mock.calls[0][0];
-  await click('Bills');
+  await render('bills');
   expect(signal.aborted).toBe(true);
   await act(async () => complete(dataset));
   expect(view()).not.toContain('TEST RECEIPT');
@@ -415,16 +478,20 @@ test('vehicle and entry month filters select exact repairs independent of dispat
   await render('repairs');
   await click('All vehicles — complete table');
   expect(view()).toContain('3 ENTRIES');
+  expect(total()).toBe('₹405.12');
   await click('Vehicle number · All vehicles');
   await click('Select KA 12');
   expect(view()).toContain('2 ENTRIES');
+  expect(total()).toBe('₹405.00');
   expect(view()).not.toContain('₹0.12');
   await click('Entry month · All months');
   await click('Select Nov 2026');
+  expect(total()).toBe('₹320.00');
   expect(view()).toContain('₹320.00');
   expect(view()).not.toContain('₹85.00');
   await click('Clear all filters');
   expect(view()).toContain('3 ENTRIES');
+  expect(total()).toBe('₹405.12');
 });
 
 test('bill dates and amounts are available even with no connected expenses', async () => {
@@ -468,7 +535,7 @@ test.each([
   ['repairs', 'vehicleNo', 'KA 12', 'KA 123', 'vehicle', 'repair'],
   ['drivers', 'driverName', 'RAM', 'RAMAN', 'driver', 'payment'],
 ])(
-  '%s: select month or all history and never widen the card when clearing filters',
+  '%s: browse by month only or tap for full history, preserving the card scope',
   async (page, field, name, other, kind, type) => {
     const record = { ...row, kind: type };
     loadFleet.mockResolvedValueOnce({
@@ -495,10 +562,14 @@ test.each([
     expect(find('Open ' + kind + ' ' + name)).toBeTruthy();
     expect(find('Open ' + kind + ' ' + other)).toBeTruthy();
     await click('Browse months for ' + name);
+    expect(find('Select All history')).toBeUndefined();
+    expect(find('Select Dec 2026')).toBeTruthy();
     await click('Select Nov 2026');
+    expect(total()).toBe('₹320.00');
     expect(view()).toContain('₹320.00');
     expect(view()).not.toContain('₹85.00');
     await click('Clear all filters');
+    expect(total()).toBe('₹405.00');
     expect(view()).toContain('₹85.00');
     expect(view()).not.toContain('₹0.12');
     expect(view()).not.toContain('₹0.32');
@@ -506,9 +577,11 @@ test.each([
     await click('Back');
     await click('Open ' + kind + ' ' + name);
     expect(view()).toContain('2 ENTRIES');
+    expect(total()).toBe('₹405.00');
     await click('Back');
     await click('All ' + kind + 's — complete table');
     expect(view()).toContain('5 ENTRIES');
+    expect(total()).toBe('₹406.36');
     expect(view()).toContain('₹0.92');
   },
 );
@@ -534,7 +607,8 @@ test('extra field opens an exact history and only follows its matching trip rows
     next([]);
     return () => {};
   });
-  await render('repairs', { entity: 'KA 12' });
+  const goBack = jest.fn();
+  await render('repairs', { entity: 'KA 12' }, { goBack });
   expect(view()).toContain('₹85.00');
   const saved = {
     ...row,
@@ -555,7 +629,10 @@ test('extra field opens an exact history and only follows its matching trip rows
     ]),
   );
   expect(view()).toContain('₹123.45');
+  expect(total()).toBe('₹208.45');
   expect(view()).not.toContain('₹99.99');
-  await click('Bills');
+  await click('Back');
+  expect(goBack).toHaveBeenCalledTimes(1);
+  await render('bills');
   expect(view()).not.toContain('₹123.45');
 });

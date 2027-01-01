@@ -1,4 +1,4 @@
-# TripTrack 2.1.1 for Android and Rank Billing
+# TripTrack 2.1.2 for Android and Rank Billing
 
 Sign in to TripTrack once with your administrator account. TripTrack remembers the session between launches. On Home, open **Extra entries** for vehicle repairs, driver payments and bills. Only active administrators in their own workspace see the controls. Switch back to your own account after viewing someone else's workspace. No second sign-in is needed. Sign out before handing the phone to someone else. A revoked or expired session may require a new TripTrack sign-in.
 
@@ -6,7 +6,7 @@ Sign in to TripTrack once with your administrator account. TripTrack remembers t
 
 1. Open **Add Trip** or use the pencil on an existing trip. Tap the teal **Repair** button beside **Vehicle Number** or the orange **₹ Pay** button beside **Driver Name**. You can open either panel before typing.
 2. For a driver, choose advance, payment or deduction. Enter a positive amount with up to two decimal places. Each panel starts on today's date. Use its calendar to change the date independently of the other panel and the trip.
-3. Optionally add a note, a JPEG or PNG receipt and a voice note. Allow microphone access when asked, then hold the microphone to record. Release and play it back before saving. Keep the combined attachments within 6 MB per trip.
+3. Optionally add a note, a receipt and a voice note. Choose a photo your Android device can decode, including large originals. TripTrack keeps small compatible files and optimizes larger or other formats to a still JPEG for sync. Check small print with **View photo** before saving. The original stays on your device. Hold the microphone to record for up to four minutes. Release and play it back before saving.
 4. Save the trip. Each trip holds one repair and one driver entry across all its route pairs. If you enter another vehicle with the plus button, it has its own extras. The **Add Trip** draft stays on this device until saved or cleared.
 5. Use **History** to see records for the exact vehicle number or driver name. An empty field opens the directory. A check mark on **Edit Trip** identifies a saved entry. You can review it or add the other kind if missing. Check the name, date and amount before saving. Saved extras keep their original details even if the trip is later edited or archived.
 
@@ -14,17 +14,23 @@ TripTrack saves the trip, its new extra entries and their media together. They s
 
 ## Using the tables
 
+- Open **Vehicle repairs**, **Driver payments** or **Bills** from Home. Each opens its own screen. The header total follows the selected rows, month and search. **Net paid** adds payments and advances and subtracts deductions. **Bill total** adds the full amounts of the displayed bills. These totals stay separate.
+- Each repair or driver action occupies one row. Swipe across or tap **Media** to bring the **Photo** and **Voice** columns into view. Tap **Details** to return to the start of the row. A dash means there is no attachment. The picture icon opens the receipt even while a thumbnail is loading.
+- Tap the thumbnail for the full receipt. In the **Voice** column tap play, pause, tap the progress line to seek, or start a different recording. The counter shows elapsed and total time after loading. Starting another recording stops the first one. The down arrow in each cell saves that attachment to a location you choose.
+
 - Choose **All vehicles** or **All drivers** at the top for the complete table. Search by number or name and tap a card for its full history. Select **Browse by month** on the card for a particular month. Back returns to the list.
 - Clearing a month or search inside one card keeps that vehicle or driver selected. Cards group by the exact saved number or name. Similar names stay separate. Identical names share a card, so use distinct names or identifiers for different people. Rows missing a name or number appear only in the complete table.
 - The TripTrack trip table header offers **Rank bills** to eligible administrators. It opens a separate company view. A vehicle opens the exact vehicle string. A party opens its literal **To** destination. A calendar month uses the Rank dispatch month. Text search, arbitrary date ranges, selections and exports stay within their original table.
-- A destination can serve multiple Rank parties. Use the separate Rank **Party** filter to choose the exact company key. There is no inferred link between a TripTrack party ID and a Rank party. A missing match stays empty. **Clear all** explicitly returns to the full list.
+- A destination can serve multiple Rank parties. Use the separate Rank **Party** filter to choose the exact company key. There is no inferred link between a TripTrack party ID and a Rank party. A missing match stays empty. The × in the search field clears the table filters.
 - In Rank Single Bill Entry, use the wrench or rupee button to add one repair and one driver action per new bill. A driver can also be saved with no payment. Historic bills can have a blank driver.
 - **Repair date** and **Driver date** each start on the local day. Open either calendar to change just that entry. The bill keeps its own dispatch date. Existing entries without a date use their original dispatch day. Changing the selected day changes the entry month in that table.
-- Search works alongside exact vehicle, driver, party, destination and month filters. Clear filters to see all entries in the selected table. The tables show recorded values only. Deductions retain the submitted amount and type. There is no cross-app calculation.
-- Hold the microphone to record and play back the voice note before submitting. A photo and a voice note are optional on each line. Use a JPEG or PNG up to 5 MiB. Use the download button beside a saved attachment for a device copy.
+- Search works alongside exact vehicle, driver, party, destination and month filters. Clear filters to see all entries in the selected table. Deductions keep their original amount and type. No expense is deducted from bill revenue.
+- Rank Single Bill Entry has its own attachment settings. Its existing photo and voice notes remain accessible from TripTrack.
 - Confirm uploads before uninstalling, clearing storage or moving phones. A pending upload retries on reopening, reconnecting and returning to Rank. Use the retry action in Single Bill Entry to retry a confirmed bill. Never issue a second bill for a delayed attachment. Edits before the first successful upload block automatic linking and need review.
 
 ## Uploads and previews
+
+TripTrack prepares new images on the phone, with a target of up to 1,050,000 bytes each so both panels can include a photo and a recording. The existing combined allowance for a trip remains in place. Very large photos in older unsaved drafts may need to be reselected to make space for additional attachments. Existing saved receipts and recordings are unchanged. TripTrack requests previews only for visible photo cells and keeps up to 40 thumbnails in memory while the table is open.
 
 On Android, Rank can finish a confirmed bill's pending fleet upload in the background. Android controls when the job runs. Open Rank again after a force stop. Keep the device signed in to the same account. Windows retries while Rank is running or when you reopen it. Check Fleet log before clearing app data or changing devices.
 

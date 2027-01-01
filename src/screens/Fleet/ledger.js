@@ -1,3 +1,4 @@
+/* global BigInt */
 // Keep the exact identities, document values and amounts returned by Rank.
 // Only the text search folds case. The facets never compare normalized names.
 const kinds = new Set(['repair', 'advance', 'payment', 'deduction']);
@@ -13,7 +14,11 @@ function amount(value, allowNegative = false) {
 }
 
 export function rupees(value) {
-  const digits = String(Math.abs(amount(value, true))).padStart(3, '0');
+  return formatRupees(amount(value, true));
+}
+
+function formatRupees(value) {
+  const digits = String(value < 0 ? -value : value).padStart(3, '0');
   const whole = digits.slice(0, -2);
   const prefix = whole.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',');
   return (
@@ -24,6 +29,22 @@ export function rupees(value) {
     '.' +
     digits.slice(-2)
   );
+}
+
+// All inputs are validated integer paise from prepareRows. Only the total
+// applies the deduction sign. Keep the original rows and categories intact.
+export function tableTotal(rows) {
+  let sum = 0;
+  for (const { paise, category } of rows) {
+    const delta = category === 'deduction' ? -paise : paise;
+    // Individual valid amounts can still overflow a Number when combined.
+    if (typeof sum === 'bigint' || !Number.isSafeInteger(sum + delta)) {
+      sum = BigInt(sum) + BigInt(delta);
+    } else {
+      sum += delta;
+    }
+  }
+  return formatRupees(sum);
 }
 
 export function dateKey(date) {

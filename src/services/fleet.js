@@ -222,7 +222,7 @@ async function snapshot(route, { onProgress, signal, force = false } = {}) {
 export const loadFleet = options => snapshot('/list', options);
 export const loadRankBills = options => snapshot('/bills', options);
 
-export async function openFleetMedia(row, media, save = false) {
+export async function openFleetMedia(row, media, save = false, request) {
   if (!['audio', 'photo'].includes(media) || !row[media])
     throw new Error('No attachment.');
   const ref = session;
@@ -241,12 +241,27 @@ export async function openFleetMedia(row, media, save = false) {
   if (!row.entryId && !ref.pages['/list']?.rows.includes(row)) {
     throw new Error('Entry changed. Refresh Rank and try again.');
   }
+  const inline = media === 'audio' && !save && request;
+  const thumbnail = media === 'photo' && !save && request?.thumbnail;
+  if (request && !request.current()) return false;
+  let result;
   try {
     if (row.entryId) {
       if (row.owner !== ref.owner) throw expired();
       const file = await readExtraMedia(row, media);
       assertCurrent(ref);
-      await bridge.openLocal(file.data, file.mime, media, save);
+      if (request && !request.current()) return false;
+      if (thumbnail) {
+        result = await bridge.thumbnailLocal(file.data, file.mime);
+      } else if (inline) {
+        result = await bridge.playLocal(inline.id, file.data, file.mime);
+      } else {
+        await bridge.openLocal(file.data, file.mime, media, save);
+      }
+    } else if (thumbnail) {
+      result = await bridge.thumbnailRank(token, row.billId, row.kind);
+    } else if (inline) {
+      result = await bridge.playRank(inline.id, token, row.billId, row.kind);
     } else {
       await bridge.open(token, row.billId, row.kind, media, save);
     }
@@ -266,9 +281,9 @@ export async function openFleetMedia(row, media, save = false) {
       throw denied;
     }
     throw new Error(
-      'Could not verify or open this attachment. Check your Rank access and retry.',
+      'Could not open this attachment. Check your connection and try again.',
     );
   }
   assertCurrent(ref);
-  return true;
+  return inline || thumbnail ? result : true;
 }

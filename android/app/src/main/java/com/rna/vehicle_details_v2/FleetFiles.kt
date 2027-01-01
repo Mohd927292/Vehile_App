@@ -3,7 +3,7 @@ package com.rna.vehicle_details_v2
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import android.media.MediaPlayer
 import android.util.Base64
 import android.view.WindowManager
@@ -36,7 +36,7 @@ private const val LIMIT = 5 * 1024 * 1024
 private const val ENDPOINT = "https://rank-fleet-api-909048811451.asia-south1.run.app/trip/media"
 
 private data class Download(val bytes: ByteArray, val epoch: Int, val promise: Promise, val code: Int)
-private class AccessChanged : Exception()
+internal class AccessChanged : Exception()
 
 private fun digest(algorithm: String, bytes: ByteArray) =
     MessageDigest.getInstance(algorithm).digest(bytes).joinToString("") { "%02x".format(it) }
@@ -45,8 +45,10 @@ class FleetFiles(private val context: ReactApplicationContext, private val captu
     ReactContextBaseJavaModule(context), LifecycleEventListener {
     override fun getName() = "FleetFiles"
     private val worker = Executors.newSingleThreadExecutor()
+    private val images = Executors.newSingleThreadExecutor()
     private val epoch = AtomicInteger(0)
     private var dialog: AlertDialog? = null
+    private val voice = FleetVoice(context)
     private var save: Download? = null
     private var nextSave = 0
     private val listener = object : BaseActivityEventListener() {
@@ -90,6 +92,7 @@ class FleetFiles(private val context: ReactApplicationContext, private val captu
     fun reset() {
         epoch.incrementAndGet()
         capture.resetCapture()
+        voice.clear()
         context.runOnUiQueueThread {
             dialog?.dismiss()
             save?.promise?.reject("FLEET_CANCELLED", "Session closed.")
@@ -107,18 +110,91 @@ class FleetFiles(private val context: ReactApplicationContext, private val captu
     @ReactMethod
     fun openLocal(base64: String, mime: String, media: String, download: Boolean, promise: Promise) {
         present(media, download, if (media == "audio") "TRIP_VOICE" else "TRIP_RECEIPT", promise) {
-            val limit = if (media == "audio") AUDIO_LIMIT else PHOTO_LIMIT
-            require(base64.length in 1..(4 * ((limit + 2) / 3)))
-            val bytes = Base64.decode(base64, Base64.NO_WRAP)
-            require(bytes.size in 1..limit)
-            if (media == "photo") {
-                require(photoMime(bytes) == mime)
-            } else {
-                require(mime == "audio/mp4" && bytes.size >= 32 &&
-                    String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp")
-            }
-            bytes to mime
+            decodeLocal(base64, mime, media)
         }
+    }
+
+    private fun decodeLocal(base64: String, mime: String, media: String): Pair<ByteArray, String> {
+        val limit = if (media == "audio") AUDIO_LIMIT else PHOTO_LIMIT
+        require(base64.length in 1..(4 * ((limit + 2) / 3)))
+        val bytes = Base64.decode(base64, Base64.NO_WRAP)
+        require(bytes.size in 1..limit)
+        if (media == "photo") {
+            require(photoMime(bytes) == mime)
+        } else {
+            require(mime == "audio/mp4" && bytes.size >= 32 &&
+                String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp")
+        }
+        return bytes to mime
+    }
+
+    @ReactMethod
+    fun thumbnailLocal(data: String, mime: String, promise: Promise) {
+        thumbnail(promise) { decodeLocal(data, mime, "photo").first }
+    }
+
+    @ReactMethod
+    fun thumbnailRank(token: String, billId: String, kind: String, promise: Promise) {
+        thumbnail(promise) {
+            val (bytes, mime) = fetch(token, JSONObject().put("billId", billId)
+                .put("kind", kind).put("media", "photo"))
+            require(mime == "image/jpeg" || mime == "image/png")
+            bytes
+        }
+    }
+
+    // Only a small thumbnail crosses back into the table. Keep it out of
+    // public storage, and never queue previews ahead of an explicit tap.
+    private fun thumbnail(promise: Promise, source: () -> ByteArray) {
+        val current = epoch.get()
+        images.execute {
+            try {
+                check(current == epoch.get())
+                val bitmap = requireNotNull(decodePreview(source()))
+                try {
+                    check(current == epoch.get())
+                    val scale = minOf(1.0, 192.0 / maxOf(bitmap.width, bitmap.height))
+                    val tiny = Bitmap.createScaledBitmap(bitmap, maxOf(1, (scale * bitmap.width).toInt()),
+                        maxOf(1, (scale * bitmap.height).toInt()), true)
+                    try {
+                        val output = ByteArrayOutputStream()
+                        check(tiny.compress(Bitmap.CompressFormat.JPEG, 80, output))
+                        check(current == epoch.get())
+                        promise.resolve("data:image/jpeg;base64," +
+                            Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP))
+                    } finally {
+                        if (tiny !== bitmap) tiny.recycle()
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            } catch (_: AccessChanged) {
+                promise.reject("FLEET_DENIED", "Rank access changed.")
+            } catch (_: Exception) {
+                promise.reject("FLEET_PREVIEW", "Preview unavailable.")
+            }
+        }
+    }
+
+    @ReactMethod
+    fun playRank(id: String, token: String, billId: String, kind: String, promise: Promise) {
+        voice.play(id, promise) {
+            val (bytes, type) = fetch(token, JSONObject().put("billId", billId).put("kind", kind).put("media", "audio"))
+            require(type == "audio/mp4")
+            preparePlayer(bytes)
+        }
+    }
+
+    @ReactMethod
+    fun playLocal(id: String, base64: String, mime: String, promise: Promise) {
+        voice.play(id, promise) {
+            preparePlayer(decodeLocal(base64, mime, "audio").first)
+        }
+    }
+
+    @ReactMethod
+    fun controlVoice(id: String, action: String, position: Double, promise: Promise) {
+        voice.control(id, action, position, promise)
     }
 
     private fun present(media: String, download: Boolean, prefix: String, promise: Promise,
@@ -138,14 +214,7 @@ class FleetFiles(private val context: ReactApplicationContext, private val captu
                 check((media == "audio") == (extension == "m4a"))
                 check(current == epoch.get())
                 val photo = if (!download && media == "photo") {
-                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-                    require(options.outWidth > 0 && options.outHeight > 0)
-                    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize.coerceAtLeast(1) > 3000) {
-                        options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
-                    }
-                    options.inJustDecodeBounds = false
-                    requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options))
+                    requireNotNull(decodePreview(bytes))
                 } else null
                 val player = if (!download && media == "audio") preparePlayer(bytes) else null
                 context.runOnUiQueueThread {
@@ -289,14 +358,20 @@ class FleetFiles(private val context: ReactApplicationContext, private val captu
         return layout
     }
 
-    override fun onHostResume() {}
-    override fun onHostPause() { dialog?.dismiss() }
+    override fun onHostResume() { voice.foreground = true }
+    override fun onHostPause() {
+        voice.foreground = false
+        voice.clear()
+        dialog?.dismiss()
+    }
     override fun onHostDestroy() { reset() }
     override fun invalidate() {
         reset()
+        voice.shutdown()
         context.removeActivityEventListener(listener)
         context.removeLifecycleEventListener(this)
         worker.shutdown()
+        images.shutdown()
         super.invalidate()
     }
 }

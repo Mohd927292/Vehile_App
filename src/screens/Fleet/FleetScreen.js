@@ -1,5 +1,6 @@
 import React, {
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -8,6 +9,7 @@ import React, {
 import {
   ActivityIndicator,
   Keyboard,
+  StatusBar,
   BackHandler,
   StyleSheet,
   TouchableOpacity,
@@ -22,7 +24,13 @@ import { canOpenRank, sections } from './FleetLinks';
 import useRankData from './useRankData';
 import FleetTable from './FleetTable';
 import FleetDirectory from './FleetDirectory';
-import { tripBillFilters } from './ledger';
+import { filtered, tableTotal, tripBillFilters } from './ledger';
+
+const totalLabels = {
+  repairs: 'Total',
+  drivers: 'Net paid',
+  bills: 'Bill total',
+};
 
 function Action({ icon, label, onPress, disabled }) {
   return (
@@ -38,41 +46,9 @@ function Action({ icon, label, onPress, disabled }) {
   );
 }
 
-function Tabs({ page, onChange }) {
-  const { colors } = useTheme();
-  return (
-    <View style={[styles.tabs, { backgroundColor: colors.surface }]}>
-      {Object.entries(sections).map(([id, section]) => {
-        const selected = page === id;
-        const tint = selected ? '#FFFFFF' : colors.textSecondary;
-        return (
-          <TouchableOpacity
-            key={id}
-            accessibilityRole="tab"
-            accessibilityLabel={section.label}
-            accessibilityState={{ selected }}
-            onPress={() => onChange(id)}
-            style={[styles.tab, selected && { backgroundColor: section.color }]}
-          >
-            <Icon name={section.icon} size={21} color={tint} />
-            <Text style={[styles.tabText, { color: tint }]}>
-              {{ repairs: 'Repairs', drivers: 'Drivers' }[id] || section.label}
-            </Text>
-          </TouchableOpacity>
-        );
-      })}
-    </View>
-  );
-}
-
-function RankWorkspace({ navigation, route, owner }) {
+function RankWorkspace({ navigation, route, owner, page }) {
   const { colors } = useTheme();
   const edges = useSafeAreaInsets();
-  const [page, setPage] = useState(() =>
-    Object.keys(sections).includes(route?.params?.page)
-      ? route.params.page
-      : 'repairs',
-  );
   // null shows the card list. An empty string opens the universal table.
   const [entity, setEntity] = useState(() =>
     page !== 'bills' && typeof route?.params?.entity === 'string'
@@ -108,6 +84,14 @@ function RankWorkspace({ navigation, route, owner }) {
     // must never broaden an individual vehicle or driver into the full log.
     return source.filter(item => item.row[field] === entity);
   }, [data, page, entity, needsBills]);
+  // The header and the table always use the same filter snapshot, even while
+  // the list defers a search or a live update changes the available entries.
+  const query = useDeferredValue(search);
+  const matches = useMemo(
+    () => (listing || !rows ? null : filtered(rows, { month, query, facets })),
+    [listing, rows, month, query, facets],
+  );
+  const total = useMemo(() => matches && tableTotal(matches), [matches]);
   const select = useCallback(({ entity: next, month: selectedMonth }) => {
     Keyboard.dismiss();
     position.current = { x: 0, y: 0 };
@@ -131,25 +115,9 @@ function RankWorkspace({ navigation, route, owner }) {
     });
     return () => sub.remove();
   }, [closeTable, listing, navigation, needsBills]);
-  const changePage = id => {
-    if (id === page) {
-      closeTable();
-      return;
-    }
-    directory.current = { query: '', y: 0 };
-    select({ entity: null, month: '' });
-    setPage(id);
-    if (message && (id === 'bills') === needsBills) reload();
-  };
-  const subtitle = !data
-    ? ''
-    : needsBills
-    ? 'Rank Billing'
-    : listing
-    ? page === 'repairs'
-      ? 'Vehicles'
-      : 'Drivers'
-    : entity || (page === 'repairs' ? 'All vehicles' : 'All drivers');
+  const title = needsBills
+    ? 'Rank bills'
+    : (data && entity) || sections[page].label;
   return (
     <View
       style={[
@@ -157,6 +125,7 @@ function RankWorkspace({ navigation, route, owner }) {
         { backgroundColor: colors.background, paddingBottom: edges.bottom },
       ]}
     >
+      <StatusBar barStyle="light-content" />
       <View
         style={[
           styles.header,
@@ -171,15 +140,36 @@ function RankWorkspace({ navigation, route, owner }) {
           }}
         />
         <View style={styles.fill}>
-          <Text style={styles.title} numberOfLines={2}>
-            {subtitle && entity ? entity : sections[page].label}
+          <Text
+            accessibilityRole="header"
+            style={styles.title}
+            numberOfLines={2}
+          >
+            {title}
           </Text>
-          {!!subtitle && (
+          {matches && !needsBills && (
             <Text style={styles.account} numberOfLines={1}>
-              {entity ? sections[page].label : subtitle}
+              {entity
+                ? sections[page].label
+                : page === 'repairs'
+                ? 'All vehicles'
+                : 'All drivers'}
             </Text>
           )}
         </View>
+        {total && (
+          <View style={styles.total}>
+            <Text style={styles.totalLabel}>{totalLabels[page]}</Text>
+            <Text
+              testID="fleet-total"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={styles.amount}
+            >
+              {total}
+            </Text>
+          </View>
+        )}
         <Action
           icon="refresh"
           label="Refresh Rank"
@@ -187,7 +177,6 @@ function RankWorkspace({ navigation, route, owner }) {
           disabled={loading}
         />
       </View>
-      <Tabs page={page} onChange={changePage} />
       {message ? (
         <View style={styles.center}>
           <Text
@@ -229,6 +218,8 @@ function RankWorkspace({ navigation, route, owner }) {
           onDenied={onDenied}
           page={page}
           rows={rows}
+          matches={matches}
+          query={query}
           scoped={!!entity}
           syncLabel={label}
           month={month}
@@ -245,10 +236,20 @@ function RankWorkspace({ navigation, route, owner }) {
 
 export default function FleetScreen(props) {
   const workspace = useWorkspace();
+  const params = props.route?.params;
+  const page = Object.keys(sections).includes(params?.page)
+    ? params.page
+    : 'repairs';
+  // A new deep link into the same screen must start from its own filters.
+  const scope =
+    page === 'bills'
+      ? [params?.vehicleNo, params?.destination, params?.month]
+      : params?.entity;
   return canOpenRank(workspace) ? (
     <RankWorkspace
-      key={workspace.user.uid}
+      key={JSON.stringify([workspace.user.uid, page, scope])}
       {...props}
+      page={page}
       owner={workspace.user.uid}
     />
   ) : null;
@@ -282,21 +283,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#274C82',
   },
   buttonText: { fontSize: 14, fontWeight: '700', color: '#FFFFFF' },
-  tabs: {
-    flexDirection: 'row',
-    gap: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 6,
+  total: { maxWidth: '52%', alignItems: 'flex-end', gap: 2 },
+  totalLabel: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
+  amount: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
-  tab: {
-    flex: 1,
-    gap: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 6,
-    borderRadius: 10,
-  },
-  tabText: { fontSize: 11, fontWeight: '700' },
   center: {
     flex: 1,
     alignItems: 'center',

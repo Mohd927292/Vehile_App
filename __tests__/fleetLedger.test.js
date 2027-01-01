@@ -6,6 +6,7 @@ import {
   prepareFleet,
   prepareRows,
   rupees,
+  tableTotal,
 } from '../src/screens/Fleet/ledger';
 
 const headers = {
@@ -58,7 +59,7 @@ const fleet = prepareFleet({
   ],
 });
 
-test('costs retain the exact recorded amount and category without any aggregation', () => {
+test('costs retain the exact recorded amount and category', () => {
   expect(fleet.repairs.map(item => item.paise)).toEqual([102, 103]);
   const deductions = filtered(fleet.drivers, { month: '2026-11' });
   expect(deductions).toHaveLength(1);
@@ -70,6 +71,24 @@ test('costs retain the exact recorded amount and category without any aggregatio
     rupees(123456789),
     rupees(0),
   ]).toEqual(['−₹0.08', '₹0.01', '₹10.00', '₹12,34,567.89', '₹0.00']);
+});
+
+test('table totals use integer paise with signed deductions and no source mutation', () => {
+  expect(tableTotal([])).toBe('₹0.00');
+  expect(tableTotal(fleet.repairs)).toBe('₹2.05');
+  expect(tableTotal(fleet.drivers)).toBe('₹0.90');
+  expect(tableTotal(filtered(fleet.drivers, { month: '2026-11' }))).toBe(
+    '−₹0.08',
+  );
+  expect(fleet.drivers.map(item => item.paise)).toEqual([3, 8, 95]);
+});
+
+test('large totals retain every paise even when the sum exceeds a safe Number', () => {
+  const a = { paise: Number.MAX_SAFE_INTEGER, category: 'advance' };
+  const b = { ...a, category: 'deduction' };
+  expect(tableTotal([a, a])).toBe('₹18,01,43,98,50,94,819.82');
+  expect(tableTotal([b, b])).toBe('−₹18,01,43,98,50,94,819.82');
+  expect(tableTotal([a, a, { ...a, paise: 1 }, b, b])).toBe('₹0.01');
 });
 
 test('month filters and exact vehicle, driver and party keys never use fuzzy matches', () => {
@@ -116,6 +135,7 @@ test('original bill and outstanding amounts stay separate and unmodified', () =>
     true,
   );
   expect(bills).toHaveLength(2);
+  expect(tableTotal(bills)).toBe('₹120.00');
   expect(
     bills.map(({ paise, row: bill }) => [paise, bill.remainingPaise]),
   ).toEqual([

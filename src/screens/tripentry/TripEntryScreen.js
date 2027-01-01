@@ -832,6 +832,7 @@ const TripEntryScreen = () => {
                   key={trip.clientId + '-repair'}
                   slot="repair"
                   allowed={extrasAllowed}
+                  extras={trip.extras}
                   line={trip.extras?.repair}
                   entity={trip.vehicleNo}
                   busy={mediaBusy}
@@ -875,6 +876,7 @@ const TripEntryScreen = () => {
                   key={trip.clientId + '-driver'}
                   slot="driver"
                   allowed={extrasAllowed}
+                  extras={trip.extras}
                   line={trip.extras?.driver}
                   entity={trip.driverName}
                   busy={mediaBusy}

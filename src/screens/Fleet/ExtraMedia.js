@@ -16,6 +16,29 @@ import { useTheme } from '../../hooks/useTheme';
 const { FleetCapture, FleetFiles } = NativeModules;
 let serial = 0;
 const maxSeconds = 240;
+// Firestore uses a single atomic write per trip and 8,400,000 base64
+// characters for all its media. Allow both receipts and two full voice notes.
+const tripChars = 8400000;
+const photoChars = 1400000;
+const voiceChars = 2800000;
+const size = file => file?.data?.length ?? file?.chars ?? 0;
+
+export function photoBudget(extras, slot) {
+  const sibling = extras?.[slot === 'repair' ? 'driver' : 'repair']?.media;
+  const own = extras?.[slot]?.media;
+  const otherPhoto = size(sibling?.photo);
+  const ownVoice = size(own?.audio);
+  const otherVoice = size(sibling?.audio);
+  const free = tripChars - otherPhoto - ownVoice - otherVoice;
+  const reserved =
+    (otherPhoto ? 0 : photoChars) +
+    (ownVoice ? 0 : voiceChars) +
+    (otherVoice ? 0 : voiceChars);
+  // Older drafts can exceed the new per-file targets. Let them use the
+  // remaining space without modifying any already attached media.
+  const available = free - reserved >= 64000 ? free - reserved : free;
+  return Math.floor(Math.max(0, Math.min(available, photoChars)) / 4) * 3;
+}
 
 function Action({ label, icon, color, disabled, children, ...handlers }) {
   return (
@@ -37,6 +60,8 @@ function Action({ label, icon, color, disabled, children, ...handlers }) {
 }
 
 export default function ExtraMedia({
+  extras,
+  slot,
   value,
   onChange,
   disabled,
@@ -108,11 +133,22 @@ export default function ExtraMedia({
     const op = begin('photo');
     if (!op) return;
     try {
-      const photo = await FleetCapture.choosePhoto(op.id);
+      const budget = photoBudget(extras, slot);
+      if (budget < 12000) {
+        Alert.alert(
+          'Trip attachments full',
+          'Remove or replace an earlier attachment on this trip to make room.',
+        );
+        return;
+      }
+      const photo = await FleetCapture.choosePhoto(op.id, budget);
       if (active.current === op && photo) replace('photo', photo);
-    } catch {
+    } catch (error) {
       if (active.current === op) {
-        Alert.alert('Photo unavailable', 'Choose a JPEG or PNG up to 5 MB.');
+        Alert.alert(
+          'Photo unavailable',
+          error?.message || 'Try choosing another copy of the image.',
+        );
       }
     } finally {
       done(op);
@@ -225,7 +261,13 @@ export default function ExtraMedia({
         <Action
           icon={photo ? 'image-outline' : 'image-plus'}
           color={tint}
-          label={photo ? 'View photo' : 'Add photo'}
+          label={
+            busy === 'photo'
+              ? 'Preparing photo…'
+              : photo
+              ? 'View photo'
+              : 'Add photo'
+          }
           disabled={locked}
           onPress={() => (photo ? preview('photo') : pick())}
         />

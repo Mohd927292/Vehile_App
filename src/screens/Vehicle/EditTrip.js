@@ -275,6 +275,7 @@ const EditTrip = () => {
             key={tripId + '-repair'}
             slot="repair"
             allowed={extrasAllowed}
+            extras={extras}
             line={extras.repair}
             entity={tripData.vehicleNo}
             busy={mediaBusy}
@@ -309,6 +310,7 @@ const EditTrip = () => {
             key={tripId + '-driver'}
             slot="driver"
             allowed={extrasAllowed}
+            extras={extras}
             line={extras.driver}
             entity={tripData.driverName}
             busy={mediaBusy}

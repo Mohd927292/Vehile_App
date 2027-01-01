@@ -1,14 +1,13 @@
 import React, {
   memo,
   useCallback,
-  useDeferredValue,
   useMemo,
   useRef,
   useState,
   useEffect,
 } from 'react';
 import {
-  ActivityIndicator,
+  useWindowDimensions,
   FlatList,
   ScrollView,
   StyleSheet,
@@ -16,13 +15,12 @@ import {
   View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import Alert from '../../components/AppAlert';
+import FleetAttachments, { createPreviewQueue } from './FleetAttachments';
 import Text from '../../components/AppText';
 import TextInput from '../../components/AppTextInput';
 import { useTheme } from '../../hooks/useTheme';
-import { openFleetMedia } from '../../services/fleet';
 import FleetPicker from './FleetPicker';
-import { choices, filtered, monthsOf, rupees } from './ledger';
+import { choices, monthsOf, rupees } from './ledger';
 import { sections } from './FleetLinks';
 
 const facetsByPage = {
@@ -45,16 +43,18 @@ const common = [
   ['from', 'From', 170],
   ['to', 'To', 170],
 ];
-const vehicle = ['vehicleNo', 'Vehicle', 132];
-const driver = ['driverName', 'Driver', 144];
-const media = ['media', 'Attachments', 162];
+const vehicle = ['vehicleNo', 'Vehicle', 118];
+const driver = ['driverName', 'Driver', 118];
 const note = ['note', 'Note', 225];
+const photo = ['photo', 'Photo', 114];
+const voiceColumn = ['audio', 'Voice', 208];
 const columns = {
   repairs: [
     vehicle,
-    ['entryDate', 'Repair date', 124],
+    ['entryDate', 'Repair date', 112],
     common[0],
-    media,
+    photo,
+    voiceColumn,
     note,
     common[1],
     driver,
@@ -63,10 +63,11 @@ const columns = {
   ],
   drivers: [
     driver,
-    ['entryDate', 'Entry date', 124],
+    ['entryDate', 'Entry date', 112],
     common[0],
     ['kind', 'Type', 112],
-    media,
+    photo,
+    voiceColumn,
     note,
     common[1],
     vehicle,
@@ -86,75 +87,16 @@ const columns = {
 };
 const keyFor = item => item.id;
 
-function Attachments({ row, tint, text, onDenied }) {
-  const [busy, setBusy] = useState('');
-  const lock = useRef(false);
-  const open = async (kind, save) => {
-    if (lock.current) return;
-    lock.current = true;
-    setBusy(kind);
-    try {
-      await openFleetMedia(row, kind, save);
-    } catch (error) {
-      if (error.status === 403 || error.status === 401) {
-        onDenied(error);
-        return;
-      }
-      Alert.alert(
-        'File unavailable',
-        error.message || 'Check your connection and try again.',
-      );
-    } finally {
-      setBusy('');
-      lock.current = false;
-    }
-  };
-  if (!row.photo && !row.audio) return <Text style={{ color: text }}>—</Text>;
-  return ['photo', 'audio']
-    .filter(key => row[key])
-    .map(key => {
-      const label = key === 'photo' ? 'Receipt' : 'Voice';
-      return (
-        <View key={key} style={styles.media}>
-          <TouchableOpacity
-            accessibilityLabel={
-              (key === 'photo' ? 'View receipt' : 'Play recording') +
-              ' ' +
-              row.billNumber
-            }
-            accessibilityRole="button"
-            onPress={() => open(key, false)}
-            disabled={!!busy}
-            style={styles.open}
-          >
-            {busy === key ? (
-              <ActivityIndicator size="small" color={tint} />
-            ) : (
-              <Icon
-                name={
-                  key === 'photo' ? 'file-image-outline' : 'play-circle-outline'
-                }
-                size={20}
-                color={tint}
-              />
-            )}
-            <Text style={[styles.buttonLabel, { color: tint }]}>{label}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel={'Save ' + label + ' ' + row.billNumber}
-            onPress={() => open(key, true)}
-            disabled={!!busy}
-            style={styles.action}
-          >
-            <Icon name="download-outline" size={22} color={tint} />
-          </TouchableOpacity>
-        </View>
-      );
-    });
-}
-
-const DataRow = memo(function DataRow({ item, page, index, onDenied }) {
+const DataRow = memo(function DataRow({
+  item,
+  page,
+  index,
+  onDenied,
+  previews,
+  layout,
+  visible,
+  active,
+}) {
   const { colors, isDark } = useTheme();
   const tint = isDark ? '#A9DDFD' : sections[page].color;
   const row = item?.row;
@@ -169,8 +111,33 @@ const DataRow = memo(function DataRow({ item, page, index, onDenied }) {
     : colors.surface;
   return (
     <View style={[styles.row, { backgroundColor, borderColor }]}>
-      {columns[page].map(([field, label, width]) => {
+      {layout.map(([field, label, width]) => {
         const money = field === 'amount';
+        const attachment = field === 'photo' || field === 'audio';
+        if (row && attachment)
+          return (
+            <View
+              key={field}
+              style={[styles.cell, styles.mediaCell, { width, borderColor }]}
+            >
+              {row[field] ? (
+                <FleetAttachments
+                  kind={field}
+                  row={row}
+                  active={active}
+                  tint={tint}
+                  onDenied={onDenied}
+                  borderColor={borderColor}
+                  previews={previews}
+                  visible={field === 'photo' && visible}
+                />
+              ) : (
+                <Text style={[styles.center, { color: colors.textSecondary }]}>
+                  {'\u2014'}
+                </Text>
+              )}
+            </View>
+          );
         const value = !row
           ? label
           : field === 'remainingPaise'
@@ -182,25 +149,17 @@ const DataRow = memo(function DataRow({ item, page, index, onDenied }) {
           : row[field] || '—';
         return (
           <View key={field} style={[styles.cell, { width, borderColor }]}>
-            {row && field === 'media' ? (
-              <Attachments
-                row={row}
-                tint={tint}
-                text={colors.text}
-                onDenied={onDenied}
-              />
-            ) : (
-              <Text
-                selectable={!!row}
-                style={[
-                  row ? styles.value : styles.heading,
-                  money && styles.money,
-                  row && { color: money ? amountColor : colors.text },
-                ]}
-              >
-                {value}
-              </Text>
-            )}
+            <Text
+              selectable={!!row}
+              style={[
+                row ? styles.value : styles.heading,
+                money && styles.money,
+                attachment && styles.center,
+                row && { color: money ? amountColor : colors.text },
+              ]}
+            >
+              {value}
+            </Text>
           </View>
         );
       })}
@@ -214,6 +173,8 @@ export default function FleetTable({
   position,
   onDenied,
   rows,
+  query,
+  matches,
   month,
   onMonth,
   search,
@@ -225,7 +186,59 @@ export default function FleetTable({
   const { colors, isDark } = useTheme();
   const color = sections[page].color;
   const clearColor = isDark ? '#A9DDFD' : color;
-  const query = useDeferredValue(search);
+  const voice = useRef(null);
+  const [previews] = useState(createPreviewQueue);
+  const horizontal = useRef(null);
+  const { width: viewport } = useWindowDimensions();
+  // A single jump frames both media cells even on narrow phones.
+  const layout = useMemo(() => {
+    if (page === 'bills') return columns.bills;
+    const photoWidth = Math.min(
+      150,
+      Math.max(108, Math.round(viewport * 0.35)),
+    );
+    const audioWidth = Math.min(300, Math.max(190, viewport - photoWidth));
+    return columns[page].map(c =>
+      c === photo
+        ? [c[0], c[1], photoWidth]
+        : c === voiceColumn
+        ? [c[0], c[1], audioWidth]
+        : c,
+    );
+  }, [page, viewport]);
+  const start =
+    page === 'bills'
+      ? -1
+      : columns[page]
+          .slice(0, columns[page].indexOf(photo))
+          .reduce((n, c) => n + c[2], 0);
+  const photoWidth = layout.find(c => c[0] === 'photo')?.[2] || 0;
+  const voiceWidth = layout.find(c => c[0] === 'audio')?.[2] || 0;
+  const region = useCallback(
+    x => ({
+      mediaVisible:
+        start >= 0 && x + viewport > start + 18 && x < start + photoWidth - 8,
+      atMedia:
+        start >= 0 && x >= start - 15 && x < start + photoWidth + voiceWidth,
+    }),
+    [viewport, start, photoWidth, voiceWidth],
+  );
+  const [{ atMedia, mediaVisible }, setRegion] = useState(() =>
+    region(position.x),
+  );
+  useEffect(() => {
+    setRegion(region(position.x));
+  }, [position, region]);
+  const [visible, setVisible] = useState(() => new Set());
+  const viewChanged = useRef(({ viewableItems }) => {
+    setVisible(new Set(viewableItems.map(i => i.item.id)));
+  }).current;
+  const viewConfig = useRef({ viewAreaCoveragePercentThreshold: 1 }).current;
+  const jump = () => {
+    const x = atMedia ? 0 : start;
+    setRegion(region(x));
+    horizontal.current?.scrollTo({ x, animated: true });
+  };
   const list = useRef(null);
   const [origin] = useState(() => ({
     horizontal: { x: position.x, y: 0 },
@@ -235,8 +248,17 @@ export default function FleetTable({
   const rememberX = useCallback(
     ({ nativeEvent: { contentOffset } }) => {
       position.x = Math.max(0, contentOffset.x);
+      if (page !== 'bills') {
+        const next = region(position.x);
+        setRegion(prev =>
+          prev.atMedia === next.atMedia &&
+          prev.mediaVisible === next.mediaVisible
+            ? prev
+            : next,
+        );
+      }
     },
-    [position],
+    [position, page, region],
   );
   const rememberY = useCallback(
     ({ nativeEvent: { contentOffset } }) => {
@@ -253,22 +275,27 @@ export default function FleetTable({
     [rows, page, scoped],
   );
   const months = useMemo(() => monthsOf(rows), [rows]);
-  const matches = useMemo(
-    () => filtered(rows, { month, query, facets }),
-    [rows, month, query, facets],
-  );
   const reset = () => {
     setSearch('');
     setFacets({});
     onMonth('');
   };
   const active = !!search || !!month || Object.values(facets).some(Boolean);
-  const width = columns[page].reduce((sum, column) => sum + column[2], 0);
+  const width = layout.reduce((sum, column) => sum + column[2], 0);
   const renderItem = useCallback(
     ({ item, index }) => (
-      <DataRow item={item} page={page} index={index} onDenied={onDenied} />
+      <DataRow
+        item={item}
+        layout={layout}
+        page={page}
+        index={index}
+        onDenied={onDenied}
+        active={voice}
+        previews={previews}
+        visible={mediaVisible && visible.has(item.id)}
+      />
     ),
-    [page, onDenied],
+    [page, onDenied, previews, mediaVisible, visible, layout],
   );
   useEffect(() => {
     const previous = filtersAtMount.current;
@@ -280,6 +307,7 @@ export default function FleetTable({
       return;
     }
     filtersAtMount.current = { query, month, facets };
+    voice.current?.stop();
     position.y = 0;
     list.current?.scrollToOffset({ offset: 0, animated: false });
   }, [query, facets, month, position]);
@@ -301,85 +329,104 @@ export default function FleetTable({
         </Text>
       </View>
       <View style={styles.controls}>
-        <View
-          style={[
-            styles.search,
-            { borderColor: colors.border, backgroundColor: colors.surface },
-          ]}
-        >
-          <Icon name="magnify" size={20} color={colors.textSecondary} />
-          <TextInput
-            value={search}
-            onChangeText={setSearch}
-            placeholder={
-              page === 'bills'
-                ? 'Search bills or routes'
-                : 'Search entries or notes'
-            }
-            placeholderTextColor={colors.textSecondary}
-            style={[styles.input, { color: colors.text }]}
-            accessibilityLabel="Search Rank table"
-            returnKeyType="search"
-          />
-          {active && (
+        <View style={styles.tools}>
+          <View
+            style={[
+              styles.search,
+              { borderColor: colors.border, backgroundColor: colors.surface },
+            ]}
+          >
+            <Icon name="magnify" size={20} color={colors.textSecondary} />
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              placeholder={
+                page === 'bills' ? 'Search bills or routes' : 'Search entries'
+              }
+              placeholderTextColor={colors.textSecondary}
+              style={[styles.input, { color: colors.text }]}
+              accessibilityLabel="Search Rank table"
+              returnKeyType="search"
+            />
+            {active && (
+              <TouchableOpacity
+                accessibilityLabel="Clear all filters"
+                accessibilityRole="button"
+                style={styles.action}
+                onPress={reset}
+              >
+                <Icon name="close-circle" size={20} color={clearColor} />
+              </TouchableOpacity>
+            )}
+          </View>
+          {page !== 'bills' && matches.length > 0 && (
             <TouchableOpacity
-              accessibilityLabel="Clear all filters"
+              style={[styles.jump, { backgroundColor: clearColor + '12' }]}
+              onPress={jump}
               accessibilityRole="button"
-              style={styles.action}
-              onPress={reset}
+              accessibilityLabel={
+                atMedia ? 'Show entry details' : 'Show photo and voice columns'
+              }
             >
-              <Text style={[styles.buttonLabel, { color: clearColor }]}>
-                Clear all
+              <Icon
+                color={clearColor}
+                name={atMedia ? 'arrow-left' : 'image-multiple-outline'}
+                size={17}
+              />
+              <Text style={[styles.jumpLabel, { color: clearColor }]}>
+                {atMedia ? 'Details' : 'Media'}
               </Text>
+              {!atMedia && (
+                <Icon color={clearColor} name="chevron-right" size={17} />
+              )}
             </TouchableOpacity>
           )}
         </View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.filters}
-          style={styles.filterBar}
-        >
-          <FleetPicker
-            title={page === 'bills' ? 'Dispatch month' : 'Entry month'}
-            all="All months"
-            icon="calendar-month-outline"
-            options={months}
-            value={month}
-            onChange={onMonth}
-            color={color}
-          />
-          {options
-            .slice()
-            .sort(
-              (a, b) => Number(!!facets[b.field]) - Number(!!facets[a.field]),
-            )
-            .map(({ field, options: values }) =>
-              !values.length && !facets[field] ? null : (
-                <FleetPicker
-                  key={field}
-                  title={filters[field][0]}
-                  all={filters[field][1]}
-                  icon={filters[field][2]}
-                  value={facets[field] || ''}
-                  options={values}
-                  onChange={value =>
-                    setFacets(current => ({ ...current, [field]: value }))
-                  }
-                  color={color}
-                />
-              ),
-            )}
-        </ScrollView>
-        <Text style={[styles.hint, { color: colors.textSecondary }]}>
-          {page === 'drivers'
-            ? 'Grouped by exact driver name · '
-            : facets.to
-            ? 'Exact destination · Check the Rank party filter · '
-            : ''}
-          Swipe sideways for more
-        </Text>
+        <View style={styles.tools}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.filters}
+            style={styles.filterBar}
+          >
+            <FleetPicker
+              title={page === 'bills' ? 'Dispatch month' : 'Entry month'}
+              all="All months"
+              icon="calendar-month-outline"
+              options={months}
+              value={month}
+              onChange={onMonth}
+              color={color}
+            />
+            {options
+              .slice()
+              .sort(
+                (a, b) => Number(!!facets[b.field]) - Number(!!facets[a.field]),
+              )
+              .map(({ field, options: values }) =>
+                !values.length && !facets[field] ? null : (
+                  <FleetPicker
+                    key={field}
+                    title={filters[field][0]}
+                    all={filters[field][1]}
+                    icon={filters[field][2]}
+                    value={facets[field] || ''}
+                    options={values}
+                    onChange={value =>
+                      setFacets(current => ({ ...current, [field]: value }))
+                    }
+                    color={color}
+                  />
+                ),
+              )}
+          </ScrollView>
+        </View>
+        {page === 'bills' && !!facets.to && (
+          <Text style={[styles.hint, { color: colors.textSecondary }]}>
+            Exact destination · Check the Rank party filter
+          </Text>
+        )}
       </View>
       {!matches.length ? (
         <Text style={[styles.empty, { color: colors.textSecondary }]}>
@@ -389,19 +436,26 @@ export default function FleetTable({
         </Text>
       ) : (
         <ScrollView
+          ref={horizontal}
           horizontal
           directionalLockEnabled
           contentOffset={origin.horizontal}
           onScroll={rememberX}
+          onMomentumScrollEnd={rememberX}
+          onScrollEndDrag={rememberX}
           scrollEventThrottle={32}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           style={styles.fill}
         >
           <View style={[styles.fill, { width }]}>
-            <DataRow page={page} />
+            <DataRow page={page} layout={layout} />
             <FlatList
               ref={list}
+              viewabilityConfig={viewConfig}
+              onViewableItemsChanged={
+                page === 'bills' ? undefined : viewChanged
+              }
               contentOffset={origin.vertical}
               onScroll={rememberY}
               scrollEventThrottle={32}
@@ -432,7 +486,7 @@ const styles = StyleSheet.create({
   },
   line: {
     paddingHorizontal: 14,
-    paddingTop: 8,
+    paddingVertical: 6,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -441,8 +495,23 @@ const styles = StyleSheet.create({
   },
   hint: { fontSize: 11 },
   filters: { gap: 6 },
-  filterBar: { flexGrow: 0 },
+  filterBar: { flexGrow: 1, flexShrink: 1 },
+  tools: { flexDirection: 'row', gap: 6, alignItems: 'center' },
+  jump: {
+    minWidth: 94,
+    justifyContent: 'center',
+    minHeight: 46,
+    paddingHorizontal: 9,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  jumpLabel: { fontWeight: '700', fontSize: 12 },
+  center: { textAlign: 'center' },
+  mediaCell: { paddingHorizontal: 5, paddingVertical: 5, minHeight: 56 },
   search: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
@@ -466,15 +535,6 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   empty: { padding: 24, textAlign: 'center' },
-  open: {
-    flex: 1,
-    minHeight: 44,
-    flexDirection: 'row',
-    gap: 5,
-    alignItems: 'center',
-  },
-  buttonLabel: { fontWeight: '700', fontSize: 12 },
-  media: { flexDirection: 'row', alignItems: 'center' },
   action: {
     minHeight: 44,
     minWidth: 44,

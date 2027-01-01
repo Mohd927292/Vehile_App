@@ -17,6 +17,7 @@ export default function ExtraField({
   children,
   slot,
   allowed,
+  extras,
   line,
   entity,
   saved,
@@ -255,6 +256,8 @@ export default function ExtraField({
                   placeholderTextColor={colors.textSecondary}
                 />
                 <ExtraMedia
+                  slot={slot}
+                  extras={extras}
                   value={line.media}
                   color={color}
                   onBusy={state => onBusy(state ? slot : null)}

@@ -123,9 +123,9 @@ const Card = memo(function Card({
 function Months({ item, onClose, onOpen }) {
   const { colors } = useTheme();
   const edges = useSafeAreaInsets();
-  const months = useMemo(() => [['', item.count], ...item.months], [item]);
+  const months = useMemo(() => Array.from(item.months), [item]);
   const renderMonth = ({ item: [value, count] }) => {
-    const label = value ? monthLabel(value) : 'All history';
+    const label = monthLabel(value);
     return (
       <TouchableOpacity
         accessibilityRole="button"
@@ -134,7 +134,7 @@ function Months({ item, onClose, onOpen }) {
         style={[styles.row, styles.month, { borderColor: colors.border }]}
       >
         <Icon
-          name={value ? 'calendar-month-outline' : 'table-large'}
+          name="calendar-month-outline"
           color={colors.textSecondary}
           size={20}
         />
