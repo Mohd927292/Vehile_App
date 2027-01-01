@@ -74,7 +74,11 @@ function RankWorkspace({ navigation, route, owner }) {
       : 'repairs',
   );
   // null shows the card list. An empty string opens the universal table.
-  const [entity, setEntity] = useState(null);
+  const [entity, setEntity] = useState(() =>
+    page !== 'bills' && typeof route?.params?.entity === 'string'
+      ? route.params.entity || null
+      : null,
+  );
   const directory = useRef({ query: '', y: 0 });
   const [month, setMonth] = useState(
     () => tripBillFilters(route?.params).month,
@@ -114,9 +118,11 @@ function RankWorkspace({ navigation, route, owner }) {
   }, []);
   const closeTable = useCallback(() => {
     if (needsBills || entity === null) return false;
+    if (route?.params?.entity === entity && route.params.page === page)
+      return false;
     select({ entity: null, month: '' });
     return true;
-  }, [entity, needsBills, select]);
+  }, [entity, needsBills, page, route, select]);
   useEffect(() => {
     if (listing || needsBills) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -202,7 +208,7 @@ function RankWorkspace({ navigation, route, owner }) {
         <View style={styles.center}>
           <ActivityIndicator color={colors.primary} />
           <Text style={[styles.info, { color: colors.textSecondary }]}>
-            Reading Rank {needsBills ? 'bills' : 'entries'}
+            Reading {needsBills ? 'Rank bills' : 'entries'}
             {progress ? ' · ' + progress : ''}…
           </Text>
         </View>

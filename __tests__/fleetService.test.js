@@ -1,5 +1,10 @@
 const mockReset = jest.fn();
 const mockOpen = jest.fn();
+const mockReadExtra = jest.fn();
+const mockOpenLocal = jest.fn();
+jest.mock('../src/services/tripExtras', () => ({
+  readExtraMedia: (...args) => mockReadExtra(...args),
+}));
 const mockGetIdToken = jest.fn();
 const mockWorkspace = jest.fn();
 jest.mock('react-native', () => ({
@@ -7,6 +12,7 @@ jest.mock('react-native', () => ({
     FleetFiles: {
       reset: mockReset,
       open: mockOpen,
+      openLocal: mockOpenLocal,
     },
   },
 }));
@@ -280,4 +286,25 @@ test('no token or expired session cannot make a delegated request', async () => 
   await expect(loadFleet()).rejects.toMatchObject({ status: 401 });
   expect(global.fetch).not.toHaveBeenCalled();
   expect(mockReset).toHaveBeenCalled();
+});
+
+test('local extras open only for their own session and never fetch by Rank bill ID', async () => {
+  global.fetch.mockResolvedValueOnce(reply({ rows: [], nextCursor: null }));
+  await loadFleet();
+  const line = { entryId: 'sample_repair', owner: 'owner', photo: true };
+  mockReadExtra.mockResolvedValueOnce({ mime: 'image/jpeg', data: 'QUJD' });
+  await expect(openFleetMedia(line, 'photo', true)).resolves.toBe(true);
+  expect(mockOpenLocal).toHaveBeenCalledWith(
+    'QUJD',
+    'image/jpeg',
+    'photo',
+    true,
+  );
+  expect(mockOpen).not.toHaveBeenCalled();
+  mockReadExtra.mockImplementationOnce(async () => {
+    rankLogout();
+    return { mime: 'image/jpeg', data: 'ZGVm' };
+  });
+  await expect(openFleetMedia(line, 'photo')).rejects.toThrow();
+  expect(mockOpenLocal).toHaveBeenCalledTimes(1);
 });

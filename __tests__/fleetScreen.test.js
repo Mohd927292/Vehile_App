@@ -17,6 +17,10 @@ import {
   openFleetMedia,
 } from '../src/services/fleet';
 
+const mockObserve = jest.fn();
+jest.mock('../src/services/tripExtras', () => ({
+  observeExtras: (...args) => mockObserve(...args),
+}));
 jest.mock('../src/services/fleet', () => ({
   loadRankBills: jest.fn(),
   loadFleet: jest.fn(),
@@ -90,6 +94,10 @@ const view = () =>
 
 const originalAppState = AppState.currentState;
 beforeEach(() => {
+  mockObserve.mockImplementation((_, receive) => {
+    receive([]);
+    return () => {};
+  });
   AppState.currentState = 'active';
   useWorkspace.mockReturnValue(admin);
   loadFleet.mockResolvedValue(dataset);
@@ -517,4 +525,37 @@ test('an open card never widens when its last row disappears', async () => {
   await click('Back');
   expect(find('Open vehicle KA 123')).toBeTruthy();
   expect(find('Open vehicle KA 12')).toBeUndefined();
+});
+
+test('extra field opens an exact history and only follows its matching trip rows', async () => {
+  let receive;
+  mockObserve.mockImplementationOnce((_, next) => {
+    receive = next;
+    next([]);
+    return () => {};
+  });
+  await render('repairs', { entity: 'KA 12' });
+  expect(view()).toContain('₹85.00');
+  const saved = {
+    ...row,
+    entryId: 'id_repair',
+    billId: 'trip:id_repair',
+    billNumber: 'TRIP ID',
+    amountPaise: 12345,
+  };
+  await act(async () =>
+    receive([
+      saved,
+      {
+        ...saved,
+        entryId: 'other_repair',
+        vehicleNo: 'KA 123',
+        amountPaise: 9999,
+      },
+    ]),
+  );
+  expect(view()).toContain('₹123.45');
+  expect(view()).not.toContain('₹99.99');
+  await click('Bills');
+  expect(view()).not.toContain('₹123.45');
 });

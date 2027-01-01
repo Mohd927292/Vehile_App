@@ -56,7 +56,13 @@ export function prepareRows(rows, bills = false) {
   const seen = new Set();
   for (const row of rows) {
     if (bills && !billStatuses.has(row.status)) continue;
-    const id = bills ? row.billId : JSON.stringify([row.billId, row.kind]);
+    const id = bills
+      ? row.billId
+      : JSON.stringify(
+          row.entryId
+            ? ['trip', row.entryId, row.kind]
+            : [row.billId, row.kind],
+        );
     if (!row.billId || seen.has(id) || (!bills && !kinds.has(row.kind))) {
       throw new Error('Rank entries are inconsistent. Refresh to try again.');
     }

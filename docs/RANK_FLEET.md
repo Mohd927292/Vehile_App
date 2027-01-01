@@ -1,6 +1,16 @@
-# TripTrack 2.1.0 and Rank Billing DEV 0.4.31 build 54
+# TripTrack 2.1.1 for Android and Rank Billing
 
-Sign in to TripTrack once with your administrator account. TripTrack remembers the session between launches. **Vehicle repairs**, **Driver payments** and **Bills** open directly under **Rank Billing** on Home. There is no second sign-in. Only active administrators in their own workspace see these options. Switch back to your own account to use them after viewing another workspace. Sign out before handing the phone to someone else. A revoked or expired session may require a new TripTrack sign-in.
+Sign in to TripTrack once with your administrator account. TripTrack remembers the session between launches. On Home, open **Extra entries** for vehicle repairs, driver payments and bills. Only active administrators in their own workspace see the controls. Switch back to your own account after viewing someone else's workspace. No second sign-in is needed. Sign out before handing the phone to someone else. A revoked or expired session may require a new TripTrack sign-in.
+
+## Adding a repair or a driver payment in TripTrack
+
+1. Open **Add Trip** or use the pencil on an existing trip. Tap the teal **Repair** button beside **Vehicle Number** or the orange **₹ Pay** button beside **Driver Name**. You can open either panel before typing.
+2. For a driver, choose advance, payment or deduction. Enter a positive amount with up to two decimal places. Each panel starts on today's date. Use its calendar to change the date independently of the other panel and the trip.
+3. Optionally add a note, a JPEG or PNG receipt and a voice note. Allow microphone access when asked, then hold the microphone to record. Release and play it back before saving. Keep the combined attachments within 6 MB per trip.
+4. Save the trip. Each trip holds one repair and one driver entry across all its route pairs. If you enter another vehicle with the plus button, it has its own extras. The **Add Trip** draft stays on this device until saved or cleared.
+5. Use **History** to see records for the exact vehicle number or driver name. An empty field opens the directory. A check mark on **Edit Trip** identifies a saved entry. You can review it or add the other kind if missing. Check the name, date and amount before saving. Saved extras keep their original details even if the trip is later edited or archived.
+
+TripTrack saves the trip, its new extra entries and their media together. They stay separate from the trip amount, party and vehicle exports, and Rank bills. Recording the same expense in both apps produces two records. There is no automatic matching or financial comparison.
 
 ## Using the tables
 
@@ -22,7 +32,9 @@ The download arrow opens the Android file picker. Choose a private destination. 
 
 ## Data boundaries and operation
 
-Rank DEV retains its bill documents. The Rank service accepts a new separate record against a confirmed bill ID and checks Rank permissions. TripTrack only calls the changes, list, bills and media read operations. No business records are imported into a TripTrack workspace, indexed as trips or included in its exports.
+Rank DEV retains its bill documents. The Rank service accepts a new separate record against a confirmed bill ID and checks Rank permissions. TripTrack calls only the changes, list, bills and media read operations on Rank. No Rank records are imported into a TripTrack workspace, indexed as trips or included in its exports.
+
+TripTrack keeps its own records in `workspaces/{ownerId}/tripExtras` and file chunks in `workspaces/{ownerId}/tripExtraMedia`. Both require the authenticated owner to be an active administrator. The app listens for TripTrack extras while the table is open and combines the two sources for display. Attachments load on demand. Back up both collections together with trips. Check backup size and document limits as photos and recordings accumulate.
 
 Each page of one table uses the same Rank read time. Access is checked on every request. Open tables check for changes every 45 seconds and on resume. TripTrack reuses unchanged rows in memory for up to 30 minutes while access remains valid. Refresh immediately after an administrative deletion outside the normal workflow. A bill change does not rewrite historical repair or driver entries.
 

@@ -1,3 +1,7 @@
+import { savedExtras, validateExtras } from '../../services/tripExtras';
+import ExtraField from '../Fleet/ExtraField';
+import { canOpenRank } from '../Fleet/FleetLinks';
+import { useWorkspace } from '../../context/WorkspaceContext';
 import { uppercaseTripData } from '../../utils/uppercase';
 import Text from '../../components/AppText';
 import TextInput from '../../components/AppTextInput';
@@ -33,6 +37,25 @@ const EditTrip = () => {
   const revision = useRef();
   const nextLocationId = useRef(0);
   const [saving, setSaving] = useState(false);
+  const [mediaBusy, setMediaBusy] = useState(null);
+  const extrasAllowed = canOpenRank(useWorkspace());
+  const [extras, setExtras] = useState({});
+  const [savedLines, setSavedLines] = useState(null);
+  useEffect(() => {
+    let live = true;
+    if (!extrasAllowed || !tripId) {
+      setSavedLines(null);
+      setExtras({});
+      return;
+    }
+    savedExtras(scope, tripId).then(
+      lines => { if (live) setSavedLines(lines); },
+      () => { if (live) setSavedLines({ unavailable: true }); },
+    );
+    return () => { live = false; };
+  }, [extrasAllowed, scope, tripId]);
+  const changeExtra = (slot, value) =>
+    setExtras(previous => ({ ...previous, [slot]: value }));
   const [showDatePicker, setShowDatePicker] = useState(false);
   const savingRef = useRef(false);
   const [tripData, setTripData] = useState({
@@ -84,7 +107,9 @@ const EditTrip = () => {
   }, [fetchTripData]);
 
   const updateTrip = async () => {
-    if (savingRef.current || loading || loadError) return;
+    if (savingRef.current || mediaBusy || loading || loadError) return;
+    const message = validateExtras(extras, extrasAllowed);
+    if (message) return Alert.alert('Check extra entries', message);
     try {
       const date = parseTripDate(tripData.date);
       const vehicleNo = tripData.vehicleNo.trim().toUpperCase();
@@ -116,7 +141,10 @@ const EditTrip = () => {
         driverName: tripData.driverName.trim(),
         amount,
         locations,
-      }, { workspaceId: scope, expectedRevision: revision.current });
+      }, {
+        workspaceId: scope, expectedRevision: revision.current,
+        ...(extrasAllowed && Object.keys(extras).length ? { extras } : {}),
+      });
 
       if (navigation.isFocused()) navigation.goBack();
     } catch (error) {
@@ -188,7 +216,7 @@ const EditTrip = () => {
         <TouchableOpacity
           onPress={updateTrip}
           style={[styles.saveButton, { backgroundColor: colors.primary }]}
-          disabled={saving}
+          disabled={saving || !!mediaBusy}
           accessibilityRole="button"
           accessibilityLabel="Save trip"
         >
@@ -238,49 +266,78 @@ const EditTrip = () => {
           )}
         </View>
 
+        {extrasAllowed && savedLines?.unavailable && (
+          <Text style={{ color: colors.danger }}>Could not check saved extras. Reopen this trip to retry.</Text>
+        )}
         <View style={styles.section}>
           <Text style={[styles.label, { color: colors.text }]}>Vehicle No</Text>
-          <TextInput
-            editable={!saving}
-            style={[
-              styles.input,
-              {
-                backgroundColor: colors.surface,
-                color: colors.text,
-                borderColor: colors.border,
-              },
-            ]}
-            value={tripData.vehicleNo}
-            onChangeText={text => setTripData({ ...tripData, vehicleNo: text })}
-            placeholder="Enter vehicle number"
-            placeholderTextColor="#888"
-          />
+          <ExtraField
+            key={tripId + '-repair'}
+            slot="repair"
+            allowed={extrasAllowed}
+            line={extras.repair}
+            entity={tripData.vehicleNo}
+            busy={mediaBusy}
+            onBusy={setMediaBusy}
+            onChange={value => changeExtra('repair', value)}
+            disabled={saving || !savedLines || savedLines.unavailable}
+            saved={savedLines?.repair}
+          >
+            <TextInput
+              editable={!saving}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.surface,
+                  color: colors.text,
+                  borderColor: colors.border,
+                },
+              ]}
+              value={tripData.vehicleNo}
+              onChangeText={text => setTripData({ ...tripData, vehicleNo: text })}
+              placeholder="Enter vehicle number"
+              placeholderTextColor="#888"
+            />
+          </ExtraField>
         </View>
 
         <View style={styles.section}>
           <Text style={[styles.label, { color: colors.text }]}>
             Driver Name
           </Text>
-          <TextInput
-            editable={!saving}
-            style={[
-              styles.input,
-              {
-                backgroundColor: colors.surface,
-                color: colors.text,
-                borderColor: colors.border,
-              },
-            ]}
-            multiline
-            submitBehavior="newline"
-            blurOnSubmit={false}
-            value={tripData.driverName}
-            onChangeText={text =>
-              setTripData({ ...tripData, driverName: text })
-            }
-            placeholder="Enter driver name"
-            placeholderTextColor="#888"
-          />
+          <ExtraField
+            key={tripId + '-driver'}
+            slot="driver"
+            allowed={extrasAllowed}
+            line={extras.driver}
+            entity={tripData.driverName}
+            busy={mediaBusy}
+            onBusy={setMediaBusy}
+            onChange={value => changeExtra('driver', value)}
+            disabled={saving || !savedLines || savedLines.unavailable}
+            saved={savedLines?.driver}
+          >
+            <TextInput
+              editable={!saving}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.surface,
+                  color: colors.text,
+                  borderColor: colors.border,
+                },
+              ]}
+              multiline
+              submitBehavior="newline"
+              blurOnSubmit={false}
+              value={tripData.driverName}
+              onChangeText={text =>
+                setTripData({ ...tripData, driverName: text })
+              }
+              placeholder="Enter driver name"
+              placeholderTextColor="#888"
+            />
+          </ExtraField>
         </View>
 
         <View style={styles.section}>

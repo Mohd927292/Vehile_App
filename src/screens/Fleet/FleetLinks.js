@@ -36,9 +36,9 @@ export default function FleetLinks() {
   return (
     <View style={styles.section}>
       <View style={styles.heading}>
-        <Text style={[styles.title, { color: colors.text }]}>Rank Billing</Text>
+        <Text style={[styles.title, { color: colors.text }]}>Extra entries</Text>
         <Text style={[styles.kicker, { color: colors.textSecondary }]}>
-          Company · Read only
+          Admin · Rank bills
         </Text>
       </View>
       <View style={styles.grid}>

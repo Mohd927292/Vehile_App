@@ -124,6 +124,45 @@ async function main() {
     await assert.rejects(() => tripService.deleteTrip(aliceId, {workspaceId:'alice'}), /Workspace changed/);
     assert.equal((await tripService.getTripPage()).trips.length, 1);
     assert.equal((await tripService.getTripPage({ workspaceId: 'alice' })).trips.length, 2);
+    // One immutable payment and repair per vehicle, irrespective of route count.
+    scope.activateWorkspace('admin');
+    const extrasService = load(path.join(root,'services','tripExtras.js'));
+    const extras = {
+      repair: { amount:'12.09', kind:'repair', note:'Wheel',entryDate:'2026-09-04',
+        media:{photo:{mime:'image/png',data:'A'.repeat(700004)}} },
+      driver: { amount:'15',kind:'deduction', note:'Cut',entryDate:'2026-11-02',
+        media:{audio:{mime:'audio/mp4',data:'YWFh'}} },
+    };
+    const entered = {...trip,clientId:'one-vehicle'};
+    const save = () => tripService.addTrip(entered,'admin',{extras,returnSavedTrip:true});
+    const saved = await save();
+    assert.equal(saved.amount,250);
+    assert.equal(saved.extras,undefined);
+    assert.equal(saved.locations.length,3);
+    assert.equal((await save()).vehicleNo,saved.vehicleNo);
+    const lines = await extrasService.savedExtras('admin',entered.clientId);
+    assert.equal(lines.repair.note,'WHEEL');
+    assert.equal(lines.repair.amountPaise,1209);
+    assert.equal(lines.driver.amountPaise,1500);
+    assert.equal(lines.driver.entryDate,'2026-11-02');
+    const secondClient = environment.authenticatedContext('admin').firestore();
+    const all = await firestore.getDocs(firestore.collection(secondClient,'workspaces','admin','tripExtras'));
+    assert.equal(all.size,2);
+    const photo = await extrasService.readExtraMedia({...lines.repair,owner:'admin',entryId:'one-vehicle_repair'},'photo');
+    assert.equal(photo.data,extras.repair.media.photo.data);
+    assert.equal((await firestore.getDoc(firestore.doc(secondClient,'workspaces','admin','tripExtraMedia','one-vehicle_driver_audio_0'))).data().data,'YWFh');
+    extras.driver.amount='16';
+    await assert.rejects(save,/already saved/);
+    await assert.rejects(() => tripService.updateTrip('one-vehicle',{amount:12},{workspaceId:'admin',extras}),/already saved/);
+    const still = await firestore.getDoc(firestore.doc(secondClient,'workspaces','admin','tripEntries','one-vehicle'));
+    assert.equal(still.data().amount,250);
+    await tripService.addTrip({...trip,clientId:'another-vehicle'},'admin');
+    await tripService.updateTrip('another-vehicle',{amount:20},{workspaceId:'admin',extras:{driver:extras.driver}});
+    assert.equal((await extrasService.savedExtras('admin','another-vehicle')).driver.amountPaise,1600);
+    await tripService.deleteTrip('one-vehicle',{workspaceId:'admin'});
+    await tripService.restoreTrip('one-vehicle',{workspaceId:'admin'});
+    assert.equal((await extrasService.savedExtras('admin','one-vehicle')).repair.amountPaise,1209);
+    console.log('PASS: atomic extras, media chunks, replay, second client reads, archive, edit and amount isolation.');
     scope.activateWorkspace('legacy');
     await assert.rejects(() => tripService.addTrip(trip), /preserved for review/);
     await assert.rejects(() => tripService.deleteTrip(aliceId), /preserved for review/);

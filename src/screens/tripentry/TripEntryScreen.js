@@ -1,3 +1,8 @@
+import { validateExtras } from '../../services/tripExtras';
+import { storeMedia, restoreMedia, clearMedia } from '../../services/extraDraft';
+import ExtraField from '../Fleet/ExtraField';
+import { canOpenRank } from '../Fleet/FleetLinks';
+import { useWorkspace } from '../../context/WorkspaceContext';
 import { uppercaseTripData } from '../../utils/uppercase';
 import Alert from '../../components/AppAlert';
 import { TextInput, Button, Title, Appbar, Dialog, Paragraph } from '../../components/AppPaper';
@@ -35,7 +40,7 @@ const draftKey = scope => `tripEntryDraft:${scope}`;
 
 export const saveDraft = async (data, workspaceId) => {
   try {
-    await AsyncStorage.setItem(draftKey(workspaceId), JSON.stringify(uppercaseDraft(data)));
+    await AsyncStorage.setItem(draftKey(workspaceId), JSON.stringify(await storeMedia(uppercaseDraft(data), workspaceId)));
   } catch (e) {
     console.warn('Failed to save trip draft:', e);
     throw e;
@@ -49,7 +54,7 @@ export const loadDraft = async workspaceId => {
     if (!value && actor === owner)
       value = await AsyncStorage.getItem(draftKey(actor));
     if (value) {
-      return uppercaseDraft(JSON.parse(value));
+      return await restoreMedia(uppercaseDraft(JSON.parse(value)), workspaceId);
     }
   } catch (e) {
     console.warn('Failed to load trip draft:', e);
@@ -65,6 +70,7 @@ export const clearDraft = async workspaceId => {
     if (actor && actor === owner)
       await AsyncStorage.removeItem(draftKey(actor));
     await AsyncStorage.removeItem(draftKey(workspaceId));
+    await clearMedia(workspaceId);
   } catch (e) {
     console.warn('Failed to clear trip draft:', e);
   }
@@ -103,7 +109,9 @@ const TripEntryScreen = () => {
     },
   ]);
   const [saveAction, setSaveAction] = useState(null);
-  const loading = saveAction !== null;
+  const [mediaBusy, setMediaBusy] = useState(null);
+  const loading = saveAction !== null || !!mediaBusy;
+  const extrasAllowed = canOpenRank(useWorkspace());
   const [datePickerState, setDatePickerState] = useState({
     show: false,
     tripIndex: -1,
@@ -467,6 +475,8 @@ const TripEntryScreen = () => {
     if (!trip.driverName?.trim()) {
       return `Driver name is required for trip ${tripIndex + 1}`;
     }
+    const extraError = validateExtras(trip.extras, extrasAllowed);
+    if (extraError) return 'Trip ' + (tripIndex + 1) + ' · ' + extraError;
     const amountText = String(trip.amount ?? '').trim();
     if (
       amountText &&
@@ -496,7 +506,7 @@ const TripEntryScreen = () => {
   };
 
   const handleSubmit = async (action) => {
-    if (submittingRef.current || completedRef.current) return;
+    if (mediaBusy || submittingRef.current || completedRef.current) return;
     submittingRef.current = true;
     Keyboard.dismiss();
     setDismissSignal(signal => signal + 1);
@@ -571,6 +581,7 @@ const TripEntryScreen = () => {
 
           const saved = await tripService.addTrip(tripData, workspaceId, {
             returnSavedTrip: true,
+            extras: extrasAllowed ? trips[i].extras : undefined,
           });
           savedTrips.push(saved);
         } catch (error) {
@@ -644,6 +655,11 @@ const TripEntryScreen = () => {
 
   const tripIndex = currentTripIndex;
   const trip = trips[tripIndex];
+  const changeExtra = (slot, value) => {
+    if (!extrasAllowed) return;
+    setTrips(previous => previous.map(item => item.clientId === trip.clientId
+      ? { ...item, extras: { ...item.extras, [slot]: value } } : item));
+  };
   if (!hydrated) return null; // 👈 Wait for hydration before showing anything
   return (
     <PaperProvider theme={paperTheme}>
@@ -780,7 +796,7 @@ const TripEntryScreen = () => {
           onScrollBeginDrag={() => setDismissSignal(signal => signal + 1)}
           contentContainerStyle={styles.formContent}
         >
-          <View pointerEvents={loading ? 'none' : 'auto'}>
+          <View pointerEvents={saveAction !== null ? 'none' : 'auto'}>
             <Card
               style={[styles.tripCard, { backgroundColor: colors.surface }]}
             >
@@ -812,68 +828,94 @@ const TripEntryScreen = () => {
                   placeholderTextColor={colors.textSecondary}
                 />
 
-                <AutoSuggestInput
-                  dismissSignal={dismissSignal}
-                  label="Vehicle Number *"
-                  value={trip.vehicleNo}
-                  onChangeText={text =>
-                    updateTrip(tripIndex, 'vehicleNo', text)
-                  }
-                  onSuggestionSelect={suggestion =>
-                    handleVehicleSuggestion(tripIndex, suggestion)
-                  }
-                  getSuggestions={getVehicleSuggestions}
-                  placeholder="Enter vehicle number"
-                  autoCapitalize="characters"
-                  style={[
-                    styles.input,
-                    { zIndex: 30, backgroundColor: colors.surface },
-                  ]}
-                  theme={{
-                    colors: {
-                      onSurfaceVariant: colors.text,
-                      outline: colors.border,
-                    },
-                  }}
-                  outlineColor={colors.border}
-                  activeOutlineColor={colors.primary}
-                  selectionColor={colors.primary}
-                  textColor={colors.text}
-                  placeholderTextColor={colors.textSecondary}
-                />
+                <ExtraField
+                  key={trip.clientId + '-repair'}
+                  slot="repair"
+                  allowed={extrasAllowed}
+                  line={trip.extras?.repair}
+                  entity={trip.vehicleNo}
+                  busy={mediaBusy}
+                  onBusy={setMediaBusy}
+                  onChange={value => changeExtra('repair', value)}
+                  disabled={saveAction !== null}
+                  onDismiss={() => setDismissSignal(signal => signal + 1)}
+                >
+                  <AutoSuggestInput
+                    dismissSignal={dismissSignal}
+                    label="Vehicle Number *"
+                    value={trip.vehicleNo}
+                    onChangeText={text =>
+                      updateTrip(tripIndex, 'vehicleNo', text)
+                    }
+                    onSuggestionSelect={suggestion =>
+                      handleVehicleSuggestion(tripIndex, suggestion)
+                    }
+                    getSuggestions={getVehicleSuggestions}
+                    placeholder="Enter vehicle number"
+                    autoCapitalize="characters"
+                    style={[
+                      styles.input,
+                      { zIndex: 30, backgroundColor: colors.surface },
+                    ]}
+                    theme={{
+                      colors: {
+                        onSurfaceVariant: colors.text,
+                        outline: colors.border,
+                      },
+                    }}
+                    outlineColor={colors.border}
+                    activeOutlineColor={colors.primary}
+                    selectionColor={colors.primary}
+                    textColor={colors.text}
+                    placeholderTextColor={colors.textSecondary}
+                  />
+                </ExtraField>
 
-                <AutoSuggestInput
-                  dismissSignal={dismissSignal}
-                  label="Driver Name *"
-                  multiline
-                  submitBehavior="newline"
-                  blurOnSubmit={false}
-                  value={trip.driverName}
-                  onChangeText={text =>
-                    updateTrip(tripIndex, 'driverName', text)
-                  }
-                  onSuggestionSelect={suggestion =>
-                    handleDriverSuggestion(tripIndex, suggestion)
-                  }
-                  getSuggestions={getDriverSuggestions}
-                  placeholder="Enter driver name"
-                  autoCapitalize="characters"
-                  style={[
-                    styles.input,
-                    { zIndex: 20, backgroundColor: colors.surface },
-                  ]}
-                  theme={{
-                    colors: {
-                      onSurfaceVariant: colors.text,
-                      outline: colors.border,
-                    },
-                  }}
-                  outlineColor={colors.border}
-                  activeOutlineColor={colors.primary}
-                  selectionColor={colors.primary}
-                  textColor={colors.text}
-                  placeholderTextColor={colors.textSecondary}
-                />
+                <ExtraField
+                  key={trip.clientId + '-driver'}
+                  slot="driver"
+                  allowed={extrasAllowed}
+                  line={trip.extras?.driver}
+                  entity={trip.driverName}
+                  busy={mediaBusy}
+                  onBusy={setMediaBusy}
+                  onChange={value => changeExtra('driver', value)}
+                  disabled={saveAction !== null}
+                  onDismiss={() => setDismissSignal(signal => signal + 1)}
+                >
+                  <AutoSuggestInput
+                    dismissSignal={dismissSignal}
+                    label="Driver Name *"
+                    multiline
+                    submitBehavior="newline"
+                    blurOnSubmit={false}
+                    value={trip.driverName}
+                    onChangeText={text =>
+                      updateTrip(tripIndex, 'driverName', text)
+                    }
+                    onSuggestionSelect={suggestion =>
+                      handleDriverSuggestion(tripIndex, suggestion)
+                    }
+                    getSuggestions={getDriverSuggestions}
+                    placeholder="Enter driver name"
+                    autoCapitalize="characters"
+                    style={[
+                      styles.input,
+                      { zIndex: 20, backgroundColor: colors.surface },
+                    ]}
+                    theme={{
+                      colors: {
+                        onSurfaceVariant: colors.text,
+                        outline: colors.border,
+                      },
+                    }}
+                    outlineColor={colors.border}
+                    activeOutlineColor={colors.primary}
+                    selectionColor={colors.primary}
+                    textColor={colors.text}
+                    placeholderTextColor={colors.textSecondary}
+                  />
+                </ExtraField>
 
                 <TextInput
                   label="Amount"

@@ -58,7 +58,8 @@ const columns = {
     note,
     common[1],
     driver,
-    ...common.slice(2),
+    ['billNumber', 'Bill / Trip', 136],
+    ...common.slice(3),
   ],
   drivers: [
     driver,
@@ -69,7 +70,8 @@ const columns = {
     note,
     common[1],
     vehicle,
-    ...common.slice(2),
+    ['billNumber', 'Bill / Trip', 136],
+    ...common.slice(3),
   ],
   bills: [
     common[2],
@@ -383,7 +385,7 @@ export default function FleetTable({
         <Text style={[styles.empty, { color: colors.textSecondary }]}>
           {active
             ? 'No matches. Clear filters to see all entries.'
-            : 'No entries in Rank Billing yet.'}
+            : 'No entries yet.'}
         </Text>
       ) : (
         <ScrollView

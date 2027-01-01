@@ -1,4 +1,5 @@
 import { referenceCache } from '../services/referenceCache';
+import { checkExtras, commitExtras, extraWrites } from '../services/tripExtras';
 import { tablePreviewCache } from '../services/tablePreviewCache';
 import { loadRecords, searchKey } from '../utils/loadRecords';
 import { checkRevision, tripRevision } from '../utils/tripRevision';
@@ -201,7 +202,11 @@ const applySummaryChanges = async (transaction, previous, next, refs) => {
 // Trip service with batch operations
 const tripService = {
   newTripId: () => doc(workspaceCollections().tripEntries).id,
-  addTrip: async (tripData, workspaceId, { returnSavedTrip = false } = {}) => {
+  addTrip: async (
+    tripData,
+    workspaceId,
+    { returnSavedTrip = false, extras } = {},
+  ) => {
     tripData = uppercaseTripData(tripData);
     const refs = workspaceCollections(assertWritableWorkspace(workspaceId));
     if (!tripData.locations?.length || tripData.locations.length > 100)
@@ -211,8 +216,11 @@ const tripService = {
     const tripRef = tripData.clientId
       ? doc(refs.tripEntries, tripData.clientId)
       : doc(refs.tripEntries);
+    const additions = extraWrites(workspaceId, tripRef.id, tripData, extras);
     return runTransaction(db, async transaction => {
       const existing = await transaction.get(tripRef);
+      if (additions.length)
+        await checkExtras(transaction, additions, existing.exists());
       // Retrying a persisted draft cannot create the same vehicle trip twice.
       if (existing.exists())
         return returnSavedTrip ? existing.data() : tripRef.id;
@@ -241,6 +249,7 @@ const tripService = {
       };
       await applySummaryChanges(transaction, null, tripEntry, refs);
       transaction.set(tripRef, tripEntry);
+      commitExtras(transaction, additions);
       for (const { id, ...load } of loadRecords(tripRef.id, tripEntry))
         transaction.set(doc(refs.loads, id), load);
       writeDriver(transaction, driverRef, tripData.driverName);
@@ -341,7 +350,7 @@ const tripService = {
   updateTrip: async (
     tripId,
     changes,
-    { workspaceId, expectedRevision } = {},
+    { workspaceId, expectedRevision, extras } = {},
   ) => {
     changes = uppercaseTripData(changes);
     const refs = workspaceCollections(assertWritableWorkspace(workspaceId));
@@ -369,7 +378,10 @@ const tripService = {
         updatedAt: serverTimestamp(),
       });
       const driverRef = await resolveDriverReference(next.driverName, refs);
+      const additions = extraWrites(workspaceId, tripId, next, extras);
+      if (additions.length) await checkExtras(transaction, additions, false);
       await applySummaryChanges(transaction, previous, next, refs);
+      commitExtras(transaction, additions);
       for (const load of loadRecords(tripId, previous))
         transaction.delete(doc(refs.loads, load.id));
       for (const { id, ...load } of loadRecords(tripId, next))

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { loadFleet, loadRankBills } from '../../services/fleet';
+import { observeExtras } from '../../services/tripExtras';
 import { prepareFleet, prepareRows } from './ledger';
 
 const interval = 45000;
@@ -24,6 +25,10 @@ export default function useRankData(navigation, owner, bills) {
     let active;
     let last;
     let data;
+    let combined;
+    let localRows;
+    let stopExtras;
+    let latestLabel;
     const visible = () => !disposed && focused && foreground;
     const clear = () => {
       clearTimeout(timer);
@@ -32,8 +37,53 @@ export default function useRankData(navigation, owner, bills) {
     };
     const hide = () => {
       clear();
+      stopExtras?.();
+      stopExtras = null;
+      localRows = undefined;
+      latestLabel = undefined;
       setState(empty);
     };
+    function publish() {
+      if (!visible() || !latestLabel || !data || (!bills && !localRows)) return;
+      if (!combined) {
+        combined =
+          bills || !localRows.length
+            ? data
+            : prepareFleet({ ...last, rows: [...last.rows, ...localRows] });
+      }
+      setState({ ...empty, owner, bills, data: combined, label: latestLabel });
+    }
+    function watchExtras() {
+      if (bills || stopExtras) return;
+      let live = true;
+      const stop = observeExtras(
+        owner,
+        rows => {
+          if (!live || !visible()) return;
+          localRows = rows;
+          combined = undefined;
+          try {
+            publish();
+          } catch {
+            invalidate.current?.(
+              new Error('Check the saved extra entries and retry.'),
+            );
+          }
+        },
+        () => {
+          if (live && visible())
+            invalidate.current?.(
+              new Error(
+                'Unable to read trip extras. Check administrator access and retry.',
+              ),
+            );
+        },
+      );
+      stopExtras = () => {
+        live = false;
+        stop();
+      };
+    }
     // Only schedule the next check after the entire previous request settles.
     // An unchanged version keeps both the row references and scroll position.
     const check = async (force = false) => {
@@ -51,6 +101,7 @@ export default function useRankData(navigation, owner, bills) {
         setState(prev => ({ ...prev, message: '', label: 'Refreshing…' }));
       }
       try {
+        watchExtras();
         const read = bills ? loadRankBills : loadFleet;
         const response = await read({
           onProgress,
@@ -59,6 +110,7 @@ export default function useRankData(navigation, owner, bills) {
         });
         if (!valid()) return;
         if (last !== response) {
+          combined = undefined;
           data = bills
             ? prepareRows(response.rows, true)
             : prepareFleet(response);
@@ -71,10 +123,12 @@ export default function useRankData(navigation, owner, bills) {
               minute: '2-digit',
             })
           : 'Refresh for changes';
-        setState({ ...empty, owner, bills, data, label });
+        latestLabel = label;
+        publish();
         if (response.version) timer = setTimeout(() => check(), interval);
       } catch (error) {
         if (!valid()) return;
+        hide();
         last = undefined;
         data = undefined;
         setState({
@@ -97,7 +151,7 @@ export default function useRankData(navigation, owner, bills) {
       return check(true);
     };
     invalidate.current = error => {
-      clear();
+      hide();
       last = undefined;
       data = undefined;
       setState({ ...empty, owner, bills, message: error.message });
@@ -123,6 +177,7 @@ export default function useRankData(navigation, owner, bills) {
     return () => {
       disposed = true;
       clear();
+      stopExtras?.();
       refresh.current = null;
       invalidate.current = null;
       blur?.();

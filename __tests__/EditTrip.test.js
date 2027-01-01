@@ -11,13 +11,18 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
   useRoute: () => ({ params: { tripId: 'test-trip' } }),
 }));
-jest.mock('../src/services/workspace', () => ({ workspaceCollection: jest.fn(), getWorkspaceId: () => 'alice' }));
+let mockIsAdmin = false;
+jest.mock('@react-native-firebase/auth', () => ({getAuth: () => ({currentUser:{uid:'alice'}})}));
+jest.mock('../src/context/WorkspaceContext', () => ({
+  useWorkspace: () => ({isAdmin:mockIsAdmin,user:{uid:'alice'},workspace:{id:'alice'},member:{id:'alice',role:mockIsAdmin?'admin':'user',active:true}}),
+}));
+jest.mock('../src/services/workspace', () => ({ workspaceCollection: jest.fn(), getWorkspaceId: () => 'alice', assertWritableWorkspace: jest.fn() }));
 jest.mock('../src/config/firebase', () => ({ tripService: { updateTrip: jest.fn() } }));
 jest.mock('../src/hooks/useTheme', () => ({ useTheme: () => ({ colors: {} }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 24, bottom: 24 }) }));
 jest.mock('@react-native-community/datetimepicker', () => 'DatePicker');
 jest.mock('@react-native-firebase/firestore', () => ({
-  doc: jest.fn(), getDocFromServer: jest.fn(), Timestamp: { fromDate: value => value },
+  doc: jest.fn(), collection:jest.fn(), getFirestore:jest.fn(), getDocFromServer: jest.fn(), Timestamp: { fromDate: value => value },
 }));
 
 const trip = { date: '01-11-2026', vehicleNo: 'QA92TEST', driverName: 'Test Driver', amount: 0,
@@ -26,6 +31,7 @@ let tree;
 const button = label => tree.root.findAllByType(TouchableOpacity)
   .find(item => item.props.accessibilityLabel === label);
 afterEach(async () => {
+  mockIsAdmin = false;
   if (tree) await act(async () => tree.unmount());
   tree = null;
   jest.restoreAllMocks();
@@ -42,6 +48,8 @@ test('failed edit loading cannot expose an empty editable trip, and retry loads 
   await act(async () => retry.props.onPress());
   expect(tree.root.findAllByType(TextInput).map(item => item.props.value)).toContain('ORIGIN B');
   expect(button('Save trip')).toBeDefined();
+  expect(button('Vehicle repair extra entry')).toBeUndefined();
+  expect(button('Driver payment extra entry')).toBeUndefined();
 });
 
 test('removing a route saves the remaining pair and never writes view-only route IDs', async () => {
@@ -54,4 +62,18 @@ test('removing a route saves the remaining pair and never writes view-only route
   expect(tripService.updateTrip).toHaveBeenCalledWith('test-trip', expect.objectContaining({
     amount: 0, locations: [{ from: 'ORIGIN B', to: 'PARTY B' }],
   }), {workspaceId: 'alice', expectedRevision: '[null,null,null,null]'});
+});
+
+test('admin can open both visible actions and save a payment separately from the trip amount', async () => {
+  mockIsAdmin = true;
+  getDoc.mockResolvedValueOnce({data:()=>undefined}).mockResolvedValueOnce({data:()=>undefined})
+    .mockResolvedValue({exists:()=>true,data:()=>trip});
+  await act(async () => {tree = renderer.create(<EditTrip />);});
+  expect(button('Vehicle repair extra entry')).toBeDefined();
+  await act(async () => button('Driver payment extra entry').props.onPress());
+  const field = tree.root.findAllByType(TextInput).find(el=>el.props.accessibilityLabel==='DRIVER PAYMENT AMOUNT');
+  await act(async ()=>field.props.onChangeText('24.65'));
+  await act(async () => button('Save trip').props.onPress());
+  expect(tripService.updateTrip).toHaveBeenCalledWith('test-trip',expect.objectContaining({amount:0}),
+    expect.objectContaining({extras:expect.objectContaining({driver:expect.objectContaining({kind:'advance',amount:'24.65'})})}));
 });

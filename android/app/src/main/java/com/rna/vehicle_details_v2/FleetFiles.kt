@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
+import android.util.Base64
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -23,8 +24,10 @@ import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 
 class FleetPackage : ReactPackage {
-    override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> =
-        listOf(FleetFiles(context), TripUpdates(context))
+    override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> {
+        val capture = FleetCapture(context)
+        return listOf(FleetFiles(context, capture), capture, TripUpdates(context))
+    }
     override fun createViewManagers(context: ReactApplicationContext): List<ViewManager<*, *>> =
         emptyList()
 }
@@ -38,7 +41,7 @@ private class AccessChanged : Exception()
 private fun digest(algorithm: String, bytes: ByteArray) =
     MessageDigest.getInstance(algorithm).digest(bytes).joinToString("") { "%02x".format(it) }
 
-class FleetFiles(private val context: ReactApplicationContext) :
+class FleetFiles(private val context: ReactApplicationContext, private val capture: FleetCapture) :
     ReactContextBaseJavaModule(context), LifecycleEventListener {
     override fun getName() = "FleetFiles"
     private val worker = Executors.newSingleThreadExecutor()
@@ -86,6 +89,7 @@ class FleetFiles(private val context: ReactApplicationContext) :
     @ReactMethod
     fun reset() {
         epoch.incrementAndGet()
+        capture.resetCapture()
         context.runOnUiQueueThread {
             dialog?.dismiss()
             save?.promise?.reject("FLEET_CANCELLED", "Session closed.")
@@ -95,12 +99,36 @@ class FleetFiles(private val context: ReactApplicationContext) :
 
     @ReactMethod
     fun open(token: String, billId: String, kind: String, media: String, download: Boolean, promise: Promise) {
+        present(media, download, "RANK_${kind.uppercase()}", promise) {
+            fetch(token, JSONObject().put("billId", billId).put("kind", kind).put("media", media))
+        }
+    }
+
+    @ReactMethod
+    fun openLocal(base64: String, mime: String, media: String, download: Boolean, promise: Promise) {
+        present(media, download, if (media == "audio") "TRIP_VOICE" else "TRIP_RECEIPT", promise) {
+            val limit = if (media == "audio") AUDIO_LIMIT else PHOTO_LIMIT
+            require(base64.length in 1..(4 * ((limit + 2) / 3)))
+            val bytes = Base64.decode(base64, Base64.NO_WRAP)
+            require(bytes.size in 1..limit)
+            if (media == "photo") {
+                require(photoMime(bytes) == mime)
+            } else {
+                require(mime == "audio/mp4" && bytes.size >= 32 &&
+                    String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp")
+            }
+            bytes to mime
+        }
+    }
+
+    private fun present(media: String, download: Boolean, prefix: String, promise: Promise,
+                        source: () -> Pair<ByteArray, String>) {
         val current = epoch.get()
         worker.execute {
             try {
                 check(current == epoch.get())
-                val request = JSONObject().put("billId", billId).put("kind", kind).put("media", media)
-                val (bytes, mime) = fetch(token, request)
+                require(media == "photo" || media == "audio")
+                val (bytes, mime) = source()
                 val extension = when (mime) {
                     "image/jpeg" -> "jpg"
                     "image/png" -> "png"
@@ -130,7 +158,7 @@ class FleetFiles(private val context: ReactApplicationContext) :
                             val code = 41723 + nextSave
                             nextSave = (nextSave + 1) % 1024
                             save = Download(bytes, current, promise, code)
-                            val name = "RANK_${kind.uppercase()}_${System.currentTimeMillis()}.$extension"
+                            val name = "${prefix}_${System.currentTimeMillis()}.$extension"
                             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
                                 .addCategory(Intent.CATEGORY_OPENABLE).setType(mime)
                                 .putExtra(Intent.EXTRA_TITLE, name)

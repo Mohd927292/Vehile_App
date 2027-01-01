@@ -1,6 +1,7 @@
 import { NativeModules } from 'react-native';
 import { getAuth, getIdToken } from '@react-native-firebase/auth';
 import { getWorkspaceId } from './workspace';
+import { readExtraMedia } from './tripExtras';
 
 const root = 'https://rank-fleet-api-909048811451.asia-south1.run.app/trip';
 const bridge = NativeModules.FleetFiles;
@@ -237,14 +238,24 @@ export async function openFleetMedia(row, media, save = false) {
   }
   // A tap can finish after a refresh or account change. A matching bill ID
   // alone does not prove the row came from this account's current snapshot.
-  if (!ref.pages['/list']?.rows.includes(row)) {
+  if (!row.entryId && !ref.pages['/list']?.rows.includes(row)) {
     throw new Error('Entry changed. Refresh Rank and try again.');
   }
   try {
-    await bridge.open(token, row.billId, row.kind, media, save);
+    if (row.entryId) {
+      if (row.owner !== ref.owner) throw expired();
+      const file = await readExtraMedia(row, media);
+      assertCurrent(ref);
+      await bridge.openLocal(file.data, file.mime, media, save);
+    } else {
+      await bridge.open(token, row.billId, row.kind, media, save);
+    }
   } catch (error) {
     if (error.code === 'FLEET_CANCELLED') return false;
-    if (error.code === 'FLEET_DENIED') {
+    if (
+      error.code === 'FLEET_DENIED' ||
+      error.code === 'firestore/permission-denied'
+    ) {
       assertCurrent(ref);
       ref.pages = {};
       bridge?.reset();

@@ -98,7 +98,7 @@ const Card = memo(function Card({
           </Text>
           {ambiguous && (
             <Text style={[styles.detail, { color: colors.textSecondary }]}>
-              Last bill {item.bill}
+              Last reference {item.bill}
             </Text>
           )}
         </View>
